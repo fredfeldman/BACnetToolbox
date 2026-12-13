@@ -3,6 +3,8 @@
 A Windows tool for testing and troubleshooting **BACnet/IP** and **BACnet MS/TP** networks. There is a desktop
 app (`BACnetToolBox.exe`) and a command line (`bactb`); both are built on the same libraries.
 
+<img width="1919" height="1040" alt="image" src="https://github.com/user-attachments/assets/65efa841-8bae-4ec2-b7c9-900a9d9c9929" />
+
 - **Client:** find devices and routers (Who-Is, Who-Is-Router-To-Network), browse objects and properties, read
   and write, COV subscriptions, schedules and calendars, trend logs, alarms and events, file transfer, backup and
   restore. Over B/IP, B/IPv6, MS/TP (an RS-485 adapter, joining the token ring) and BACnet/SC (TLS 1.3 to a hub).
