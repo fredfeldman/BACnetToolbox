@@ -1,0 +1,10 @@
+bin/
+obj/
+.vs/
+*.user
+TestResults/
+*.pcap
+*.pcapng
+out/
+*.log
+PLAN.md

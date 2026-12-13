@@ -1,0 +1,4 @@
+[*.cs]
+# xUnit fixtures dispose through IAsyncLifetime.
+dotnet_diagnostic.CA1001.severity = none
+dotnet_diagnostic.CA1859.severity = none

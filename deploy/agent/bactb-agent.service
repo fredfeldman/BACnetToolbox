@@ -1,0 +1,36 @@
+# BACnet Tool Box remote MS/TP agent. Installed by install.sh as /etc/systemd/system/bactb-agent.service.
+[Unit]
+Description=BACnet Tool Box MS/TP agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=bactb-agent
+Group=bactb-agent
+SupplementaryGroups=dialout
+ExecStart=/opt/bactb-agent/bactb-agent run --config /etc/bactb-agent/agent.json
+Restart=on-failure
+RestartSec=3
+
+# Timing: the read thread stamps octets as reads return, so keep the agent ahead of other work.
+# If timestamps still wander on a busy Pi, try real-time scheduling (all of the agent's threads):
+#   CPUSchedulingPolicy=fifo
+#   CPUSchedulingPriority=20
+Nice=-10
+
+# Hardening: the agent needs its serial device, its config and the network, nothing else.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadOnlyPaths=/etc/bactb-agent
+DeviceAllow=char-ttyAMA rw
+DeviceAllow=char-ttyS rw
+DeviceAllow=char-ttyUSB rw
+DevicePolicy=closed
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+Environment=DOTNET_gcServer=0 DOTNET_TieredPGO=0
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,18 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/BACnetToolbox.Agent/BACnetToolbox.Agent.csproj" />
+    <Project Path="src/BACnetToolbox.App/BACnetToolbox.App.csproj" />
+    <Project Path="src/BACnetToolbox.Cli/BACnetToolbox.Cli.csproj" />
+    <Project Path="src/BACnetToolbox.Datalink/BACnetToolbox.Datalink.csproj" />
+    <Project Path="src/BACnetToolbox.Engine/BACnetToolbox.Engine.csproj" />
+    <Project Path="src/BACnetToolbox.Project/BACnetToolbox.Project.csproj" />
+    <Project Path="src/BACnetToolbox.Protocol/BACnetToolbox.Protocol.csproj" />
+    <Project Path="src/BACnetToolbox.Scripting/BACnetToolbox.Scripting.csproj" />
+    <Project Path="src/BACnetToolbox.Transport/BACnetToolbox.Transport.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/BACnetToolbox.Datalink.Tests/BACnetToolbox.Datalink.Tests.csproj" />
+    <Project Path="tests/BACnetToolbox.Integration.Tests/BACnetToolbox.Integration.Tests.csproj" />
+    <Project Path="tests/BACnetToolbox.Protocol.Tests/BACnetToolbox.Protocol.Tests.csproj" />
+  </Folder>
+</Solution>

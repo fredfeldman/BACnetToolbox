@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\BACnetToolbox.Engine\BACnetToolbox.Engine.csproj" />
+    <ProjectReference Include="..\BACnetToolbox.Project\BACnetToolbox.Project.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\BACnetToolBox.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <PackageReference Include="ScottPlot.WPF" Version="5.1.59" />
+    <!-- ScottPlot's WPF host only declares .NET Framework targets; it runs on .NET 10. -->
+    <PackageReference Include="SkiaSharp.Views.WPF" Version="3.119.0" NoWarn="NU1701" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>BACnetToolBox</AssemblyName>
+    <RootNamespace>BACnetToolbox.App</RootNamespace>
+    <Product>BACnet Tool Box</Product>
+    <!-- Drawn by tools/make-icon.ps1. -->
+    <ApplicationIcon>Assets\BACnetToolBox.ico</ApplicationIcon>
+    <!-- UI code resumes on the dispatcher after await, so ConfigureAwait(false) is wrong here. -->
+    <NoWarn>$(NoWarn);CA2007</NoWarn>
+  </PropertyGroup>
+
+</Project>

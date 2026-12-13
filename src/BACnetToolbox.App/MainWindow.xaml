@@ -1,0 +1,1549 @@
+﻿<Window x:Class="BACnetToolbox.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="clr-namespace:BACnetToolbox.App.ViewModels"
+        xmlns:local="clr-namespace:BACnetToolbox.App"
+        xmlns:ex="clr-namespace:BACnetToolbox.Engine.Explorer;assembly=BACnetToolbox.Engine"
+        xmlns:sp="clr-namespace:ScottPlot.WPF;assembly=ScottPlot.WPF"
+        Title="{Binding WindowTitle}" Icon="Assets/BACnetToolBox.ico" Height="820" Width="1360" MinHeight="500" MinWidth="900"
+        Background="{StaticResource PanelBrush}">
+    <Window.DataContext>
+        <vm:MainViewModel />
+    </Window.DataContext>
+
+    <Window.InputBindings>
+        <KeyBinding Key="O" Modifiers="Control" Command="{Binding OpenProjectCommand}" />
+        <KeyBinding Key="S" Modifiers="Control" Command="{Binding SaveProjectCommand}" />
+    </Window.InputBindings>
+
+    <DockPanel>
+        <!-- Project files and exports -->
+        <Menu DockPanel.Dock="Top" Background="White" Padding="2,1">
+            <MenuItem Header="_File">
+                <MenuItem Header="_New project" Command="{Binding NewProjectCommand}" />
+                <MenuItem Header="_Open project…" Command="{Binding OpenProjectCommand}" InputGestureText="Ctrl+O" />
+                <MenuItem Header="_Save project" Command="{Binding SaveProjectCommand}" InputGestureText="Ctrl+S" />
+                <MenuItem Header="Save project _as…" Command="{Binding SaveProjectAsCommand}" />
+                <Separator />
+                <MenuItem Header="Export device _inventory (Excel/CSV)…" Command="{Binding ExportInventoryCommand}"
+                          ToolTip="Reads each device's name, vendor, model, firmware, versions, location and object count (read-only) if connected, then writes them." />
+                <MenuItem Header="Export network _map (SVG/PNG)…" Command="{Binding ExportMapCommand}" />
+            </MenuItem>
+        </Menu>
+
+        <!-- Connection and discovery -->
+        <Border DockPanel.Dock="Top" Background="White" BorderBrush="#D1D5DB" BorderThickness="0,0,0,1" Padding="4">
+            <DockPanel>
+            <TextBlock DockPanel.Dock="Bottom" Text="{Binding MstpClientImpact}" TextWrapping="Wrap" Margin="6,0,6,2" Foreground="{StaticResource SubtleBrush}"
+                       Visibility="{Binding IsMstp, Converter={StaticResource BoolToVisibility}}" />
+            <WrapPanel>
+                <Label Content="Data_link" />
+                <ComboBox ItemsSource="{Binding Datalinks}" SelectedItem="{Binding Datalink}" Width="95" IsEnabled="{Binding IsConnected, Converter={x:Static vm:InvertBool.Instance}}"
+                          ToolTip="B/IP: UDP on this PC's interfaces. MS/TP: an RS-485 adapter, a named pipe or an MS/TP agent, joining the token ring with no router. BACnet/SC: TLS to a hub; set the hub and certificates on the BACnet/SC tab." />
+                <StackPanel Orientation="Horizontal" Visibility="{Binding IsBip, Converter={StaticResource BoolToVisibility}}" IsEnabled="{Binding IsConnected, Converter={x:Static vm:InvertBool.Instance}}">
+                    <Label Content="_Interface" />
+                    <ComboBox ItemsSource="{Binding Interfaces}" SelectedItem="{Binding SelectedInterface}" Width="170" />
+                    <Label Content="UDP _port" />
+                    <TextBox Text="{Binding Port, UpdateSourceTrigger=PropertyChanged}" Width="55" />
+                    <Label Content="_BBMD" ToolTip="Register as a foreign device with this BBMD (optional)." />
+                    <TextBox Text="{Binding Bbmd, UpdateSourceTrigger=PropertyChanged}" Width="100" ToolTip="Optional: register as a foreign device with this BBMD (address[:port]) to reach other subnets." />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Visibility="{Binding IsMstp, Converter={StaticResource BoolToVisibility}}" IsEnabled="{Binding IsConnected, Converter={x:Static vm:InvertBool.Instance}}">
+                    <Label Content="L_ine" />
+                    <ComboBox ItemsSource="{Binding MstpSerialPorts}" Text="{Binding MstpLine, UpdateSourceTrigger=PropertyChanged}" IsEditable="True" Width="150" AutomationProperties.Name="MS/TP line"
+                              ToolTip="The RS-485 adapter's serial port, pipe:NAME for a named-pipe bus, or agent:HOST[:PORT] for an MS/TP agent in active mode. Nothing is chosen for you; the line is opened only on Connect, after you confirm." />
+                    <Button Content="↻" MinWidth="0" AutomationProperties.Name="Refresh the list" Command="{Binding RefreshMstpPortsCommand}" ToolTip="List the serial ports again." />
+                    <StackPanel Orientation="Horizontal" Visibility="{Binding MstpIsAgent, Converter={x:Static vm:InvertBoolToVisibility.Instance}}">
+                        <Label Content="Baud" />
+                        <TextBox Text="{Binding MstpBaud, UpdateSourceTrigger=PropertyChanged}" Width="50" AutomationProperties.Name="MS/TP baud" />
+                        <Label Content="MAC" />
+                        <TextBox Text="{Binding MstpMac, UpdateSourceTrigger=PropertyChanged}" Width="32" AutomationProperties.Name="MS/TP MAC" ToolTip="This PC's MAC address on the bus, 0–127. It must not be used by any other device." />
+                        <Label Content="Max__Master" />
+                        <TextBox Text="{Binding MstpMaxMaster, UpdateSourceTrigger=PropertyChanged}" Width="32" AutomationProperties.Name="MS/TP Max_Master" />
+                        <ComboBox ItemsSource="{x:Static vm:MainViewModel.MstpClientRoles}" SelectedItem="{Binding MstpRole}" Width="140" AutomationProperties.Name="MS/TP node"
+                                  ToolTip="Master: in the token ring all the time while connected. Low-impact master: joins only while it has requests to send and leaves after 5 s idle." />
+                    </StackPanel>
+                </StackPanel>
+                <TextBlock Text="{Binding Sc.PrimaryHub, StringFormat=Hub {0} (settings on the BACnet/SC tab)}" VerticalAlignment="Center" Margin="4,0" Foreground="{StaticResource SubtleBrush}"
+                           Visibility="{Binding IsSc, Converter={StaticResource BoolToVisibility}}" />
+                <Button Content="_Connect" Command="{Binding ConnectCommand}" />
+                <Button Content="Disc_onnect" Command="{Binding DisconnectCommand}" />
+                <Separator Margin="4,2" />
+                <Label Content="_Who-Is instances" />
+                <TextBox Text="{Binding WhoIsLow, UpdateSourceTrigger=PropertyChanged}" Width="55" AutomationProperties.Name="Who-Is lowest instance" ToolTip="Low end of the instance range (empty: all devices)" />
+                <Label Content="to" />
+                <TextBox Text="{Binding WhoIsHigh, UpdateSourceTrigger=PropertyChanged}" Width="55" AutomationProperties.Name="Who-Is highest instance" ToolTip="High end of the instance range" />
+                <Label Content="listen s" />
+                <TextBox Text="{Binding DiscoverSeconds, UpdateSourceTrigger=PropertyChanged}" Width="35" AutomationProperties.Name="Seconds to listen for I-Am" />
+                <Button Content="_Discover" Command="{Binding DiscoverCommand}" FontWeight="SemiBold" />
+                <Separator Margin="4,2" />
+                <CheckBox Content="Confirm w_rites" IsChecked="{Binding ConfirmWrites}" ToolTip="Ask before anything that changes a device (writes, schedule changes)." />
+            </WrapPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Status and log -->
+        <StatusBar DockPanel.Dock="Bottom" Background="White">
+            <StatusBarItem>
+                <ProgressBar IsIndeterminate="{Binding IsBusy}" Width="80" Height="12" Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibility}}" />
+            </StatusBarItem>
+            <StatusBarItem>
+                <TextBlock Text="{Binding Status}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Status}" />
+            </StatusBarItem>
+        </StatusBar>
+        <Expander DockPanel.Dock="Bottom" Header="Log" IsExpanded="True" Background="White" Margin="0,2,0,0">
+            <ListBox ItemsSource="{Binding Log}" Height="110" FontFamily="Consolas" FontSize="12" BorderThickness="0" local:Copyable.Enabled="True" AutomationProperties.Name="Log" ToolTip="Select lines and press Ctrl+C, or right-click to copy." />
+        </Expander>
+
+        <Grid Margin="4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="330" MinWidth="200" />
+                <ColumnDefinition Width="5" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Network map -->
+            <DockPanel Grid.Column="0" Background="White">
+                <TextBlock DockPanel.Dock="Top" Text="Network map" Style="{StaticResource PanelTitle}" />
+                <TextBlock DockPanel.Dock="Top" Text="Connect, then Discover. Select a device to read its objects." Style="{StaticResource Hint}" />
+                <TreeView x:Name="NetworkTree" ItemsSource="{Binding Networks}" SelectedItemChanged="OnTreeSelectionChanged" BorderThickness="0">
+                    <TreeView.ItemContainerStyle>
+                        <Style TargetType="TreeViewItem">
+                            <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
+                            <Setter Property="ToolTip" Value="{Binding Detail}" />
+                        </Style>
+                    </TreeView.ItemContainerStyle>
+                    <TreeView.ItemTemplate>
+                        <HierarchicalDataTemplate DataType="{x:Type vm:TreeNode}" ItemsSource="{Binding Children}">
+                            <StackPanel Orientation="Horizontal" Margin="0,1">
+                                <TextBlock Text="{Binding Glyph}" Width="18" Foreground="{StaticResource AccentBrush}" />
+                                <TextBlock Text="{Binding Title}" />
+                                <TextBlock Text="{Binding Detail}" Foreground="{StaticResource SubtleBrush}" Margin="8,0,0,0" FontSize="11" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </HierarchicalDataTemplate>
+                    </TreeView.ItemTemplate>
+                </TreeView>
+            </DockPanel>
+
+            <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="#E5E7EB" />
+
+            <TabControl Grid.Column="2" SelectedIndex="{Binding SelectedTab}">
+                <!-- 0: properties -->
+                <TabItem Header="Properties" DataContext="{Binding Properties}">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="300" />
+                        </Grid.ColumnDefinitions>
+                        <DockPanel Grid.ColumnSpan="2">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <Button Content="Refresh" Command="{Binding RefreshCommand}" />
+                                <Button Content="Watch (COV)" Command="{Binding WatchCommand}" ToolTip="Subscribe to change-of-value notifications for this object (SubscribeCOV: Present_Value and Status_Flags)." />
+                                <Button Content="Watch property" Command="{Binding WatchPropertyCommand}" ToolTip="Subscribe to changes of the selected property (SubscribeCOVProperty [135 §13.15]), e.g. a limit, Out_Of_Service or the Priority_Array. Select several rows (Ctrl+click) to watch them in one subscription (SubscribeCOVPropertyMultiple [135 §13.16]). The COV tab's Increment applies to REAL values." />
+                            </StackPanel>
+                            <TextBlock Text="{Binding Title}" Style="{StaticResource PanelTitle}" />
+                        </DockPanel>
+                        <DataGrid Grid.Row="1" ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRow}" IsReadOnly="True" SelectionMode="Extended" SelectionChanged="OnPropertySelectionChanged">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Property" Binding="{Binding Name}" Width="210" />
+                                <DataGridTextColumn Header="Value" Binding="{Binding Value}" Width="*">
+                                    <DataGridTextColumn.ElementStyle>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="TextWrapping" Value="Wrap" />
+                                        </Style>
+                                    </DataGridTextColumn.ElementStyle>
+                                </DataGridTextColumn>
+                                <DataGridTextColumn Header="Error" Binding="{Binding Error}" Width="160" Foreground="{StaticResource ErrorBrush}" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                        <ScrollViewer Grid.Row="1" Grid.Column="1" VerticalScrollBarVisibility="Auto">
+                            <StackPanel Margin="4,0,0,0">
+                                <GroupBox Header="Write" Padding="4">
+                                    <StackPanel>
+                                        <TextBlock Text="Property" />
+                                        <TextBox Text="{Binding WriteProperty, UpdateSourceTrigger=PropertyChanged}" />
+                                        <TextBlock Text="Value" />
+                                        <TextBox Text="{Binding WriteValue, UpdateSourceTrigger=PropertyChanged}" />
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition />
+                                                <ColumnDefinition />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Text="Type" />
+                                                <ComboBox ItemsSource="{Binding ValueTypes}" SelectedItem="{Binding WriteType}" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1">
+                                                <TextBlock Text="Priority" />
+                                                <ComboBox ItemsSource="{Binding Priorities}" SelectedItem="{Binding WritePriority}" />
+                                            </StackPanel>
+                                        </Grid>
+                                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                            <Button Content="Write" Command="{Binding WriteCommand}" FontWeight="SemiBold" />
+                                            <Button Content="Relinquish" Command="{Binding RelinquishCommand}" ToolTip="Write NULL at the chosen priority." />
+                                        </StackPanel>
+                                        <TextBlock Style="{StaticResource Hint}" Text="Select a row to fill these in. 'auto' picks the type from the object (Real for analog, active/inactive for binary)." />
+                                    </StackPanel>
+                                </GroupBox>
+                                <GroupBox Header="Priority array" Padding="4" Visibility="{Binding IsCommandable, Converter={StaticResource BoolToVisibility}}">
+                                    <ItemsControl ItemsSource="{Binding PriorityArray}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate DataType="{x:Type vm:PrioritySlot}">
+                                                <Grid Margin="0,1">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="26" />
+                                                        <ColumnDefinition Width="90" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{Binding Priority}" Foreground="{StaticResource SubtleBrush}" />
+                                                    <TextBlock Grid.Column="1" Text="{Binding Value}">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsActive}" Value="True">
+                                                                        <Setter Property="FontWeight" Value="Bold" />
+                                                                        <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                    <TextBlock Grid.Column="2" Text="{Binding Meaning}" Foreground="{StaticResource SubtleBrush}" FontSize="11" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </GroupBox>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Grid>
+                </TabItem>
+
+                <!-- 1: COV -->
+                <TabItem Header="COV monitor" DataContext="{Binding Cov}">
+                    <DockPanel>
+                        <WrapPanel DockPanel.Dock="Top">
+                            <TextBlock Text="COV monitor" Style="{StaticResource PanelTitle}" />
+                            <Label Content="Lifetime s" />
+                            <ComboBox ItemsSource="{Binding Lifetimes}" Text="{Binding Lifetime}" IsEditable="True" Width="110" />
+                            <CheckBox Content="Confirmed notifications" IsChecked="{Binding Confirmed}" />
+                            <Label Content="Increment" />
+                            <TextBox Text="{Binding Increment, UpdateSourceTrigger=PropertyChanged}" Width="60" AutomationProperties.Name="COV increment" ToolTip="For 'Watch property' on a REAL property: notify when it moves by at least this much. Empty: the device decides (COV_Increment for Present_Value, otherwise any change)." />
+                            <Label Content="Max delay s" />
+                            <TextBox Text="{Binding MaxDelay, UpdateSourceTrigger=PropertyChanged}" Width="45" AutomationProperties.Name="Max notification delay" ToolTip="For several properties watched together (SubscribeCOVPropertyMultiple): the device may hold changes this many seconds and send them in one notification. Empty: send at once." />
+                            <Button Content="Unsubscribe" Command="{Binding UnsubscribeCommand}" />
+                            <Button Content="{Binding RestoreText}" Command="{Binding RestoreWatchCommand}"
+                                    Visibility="{Binding PendingWatch.Count, Converter={x:Static vm:CountToVisibility.Instance}}"
+                                    ToolTip="Subscribe again to the objects watched when the project was saved (after Connect and Discover)." />
+                        </WrapPanel>
+                        <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}" Text="Select an object and press 'Watch (COV)' on the Properties tab, or select one of its properties and press 'Watch property'. Subscriptions are renewed at 3/4 of their lifetime; a row turns to a warning if notifications stop." />
+                        <DataGrid ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRow}" IsReadOnly="True">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Device" Binding="{Binding Device}" Width="180" />
+                                <DataGridTextColumn Header="Object" Binding="{Binding Object}" Width="220" />
+                                <DataGridTextColumn Header="Value" Binding="{Binding Value}" Width="160" FontWeight="SemiBold" />
+                                <DataGridTextColumn Header="Status flags" Binding="{Binding Flags}" Width="140" />
+                                <DataGridTextColumn Header="Last update" Binding="{Binding LastUpdate}" Width="80" />
+                                <DataGridTextColumn Header="Notifications" Binding="{Binding Notifications}" Width="90" />
+                                <DataGridTextColumn Header="Renewals" Binding="{Binding Renewals}" Width="70" />
+                                <DataGridTextColumn Header="State" Binding="{Binding State}" Width="*" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </DockPanel>
+                </TabItem>
+
+                <!-- 2: schedule -->
+                <TabItem Header="Schedule" DataContext="{Binding Schedule}">
+                    <DockPanel>
+                        <TextBlock DockPanel.Dock="Top" Text="{Binding Title}" Style="{StaticResource PanelTitle}" />
+                        <TextBlock DockPanel.Dock="Top" Text="{Binding Summary}" Style="{StaticResource Hint}" />
+                        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+                            <Button Content="Add time" Command="{Binding AddEntryCommand}" />
+                            <Button Content="Remove time" Command="{Binding RemoveEntryCommand}" />
+                            <Button Content="Copy day to Mon–Fri" Command="{Binding CopyToWeekdaysCommand}" />
+                            <Button Content="Refresh" Command="{Binding ReloadCommand}" ToolTip="Read the schedule from the device again (unsaved edits are dropped)." />
+                            <Button Content="Write to device" Command="{Binding WriteCommand}" FontWeight="SemiBold" IsEnabled="{Binding IsLoaded}" />
+                        </StackPanel>
+                        <GroupBox DockPanel.Dock="Bottom" Header="Exception schedule (read-only)" Height="130" Margin="3">
+                            <ListBox ItemsSource="{Binding Exceptions}" BorderThickness="0" />
+                        </GroupBox>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="150" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <ListBox ItemsSource="{Binding Days}" SelectedItem="{Binding SelectedDay}" Margin="3">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type vm:ScheduleDay}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{Binding Name}" Width="90" />
+                                            <TextBlock Text="{Binding Entries.Count}" Foreground="{StaticResource SubtleBrush}" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <DataGrid Grid.Column="1" ItemsSource="{Binding SelectedDay.Entries}" SelectedItem="{Binding SelectedEntry}">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Time (HH:mm)" Binding="{Binding Time, UpdateSourceTrigger=PropertyChanged}" Width="120" />
+                                    <DataGridTextColumn Header="Value (null = relinquish)" Binding="{Binding Value, UpdateSourceTrigger=PropertyChanged}" Width="*" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Grid>
+                    </DockPanel>
+                </TabItem>
+
+                <!-- 3: trend log -->
+                <TabItem Header="Trend log" DataContext="{Binding Trend}">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="2*" />
+                            <RowDefinition Height="5" />
+                            <RowDefinition Height="3*" />
+                        </Grid.RowDefinitions>
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <Label Content="Max records" />
+                                <TextBox Text="{Binding MaxRecords}" Width="70" />
+                                <Button Content="Download" Command="{Binding DownloadCommand}" FontWeight="SemiBold" />
+                                <Button Content="Export CSV…" Command="{Binding ExportCommand}" />
+                            </StackPanel>
+                            <TextBlock Text="{Binding Title}" Style="{StaticResource PanelTitle}" />
+                        </DockPanel>
+                        <TextBlock Grid.Row="1" Text="{Binding Summary}" Style="{StaticResource Hint}" />
+                        <sp:WpfPlot x:Name="TrendPlot" Grid.Row="2" Margin="3" />
+                        <GridSplitter Grid.Row="3" HorizontalAlignment="Stretch" Background="#E5E7EB" />
+                        <DataGrid Grid.Row="4" ItemsSource="{Binding Rows}" IsReadOnly="True" EnableRowVirtualization="True">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Time stamp" Binding="{Binding Timestamp}" Width="170" />
+                                <DataGridTextColumn Header="Sequence" Binding="{Binding Sequence}" Width="80" />
+                                <DataGridTextColumn Header="Kind" Binding="{Binding Kind}" Width="90" />
+                                <DataGridTextColumn Header="Value" Binding="{Binding Value}" Width="120" />
+                                <DataGridTextColumn Header="Status flags (alarm fault override OOS)" Binding="{Binding Flags}" Width="*" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+                </TabItem>
+
+                <!-- 4: decoder / builder -->
+                <TabItem Header="Decoder / builder" DataContext="{Binding Decoder}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="320" />
+                        </Grid.ColumnDefinitions>
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Top" Text="Decode a frame" Style="{StaticResource PanelTitle}" />
+                            <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}" Text="Paste hex from Wireshark, a controller log or a scope: an MS/TP frame (55 FF …), a B/IP packet (81 …), an NPDU (01 …) or a bare APDU." />
+                            <TextBox DockPanel.Dock="Top" Text="{Binding Hex, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Frame in hex" Height="70" TextWrapping="Wrap" AcceptsReturn="True" FontFamily="Consolas" VerticalContentAlignment="Top" />
+                            <DockPanel DockPanel.Dock="Top">
+                                <Button Content="Decode" Command="{Binding DecodeCommand}" FontWeight="SemiBold" />
+                                <TextBlock Text="{Binding Result}" VerticalAlignment="Center" Margin="6,0" TextWrapping="Wrap" />
+                            </DockPanel>
+                            <TreeView ItemsSource="{Binding Layers}" Margin="3" FontFamily="Consolas">
+                                <TreeView.ItemContainerStyle>
+                                    <Style TargetType="TreeViewItem">
+                                        <Setter Property="IsExpanded" Value="True" />
+                                    </Style>
+                                </TreeView.ItemContainerStyle>
+                                <TreeView.ItemTemplate>
+                                    <HierarchicalDataTemplate DataType="{x:Type ex:DecodeNode}" ItemsSource="{Binding Children}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{Binding Layer}" FontWeight="Bold" Foreground="{StaticResource AccentBrush}" Margin="0,0,6,0" />
+                                            <TextBlock Text="{Binding Text}">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsError}" Value="True">
+                                                                <Setter Property="Foreground" Value="{StaticResource ErrorBrush}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </StackPanel>
+                                    </HierarchicalDataTemplate>
+                                </TreeView.ItemTemplate>
+                            </TreeView>
+                        </DockPanel>
+                        <GroupBox Grid.Column="1" Header="Build a request" Margin="4,0,0,0" Padding="4">
+                            <StackPanel>
+                                <TextBlock Text="Service" />
+                                <ComboBox ItemsSource="{Binding Services}" SelectedItem="{Binding Service}" AutomationProperties.Name="Service" />
+                                <TextBlock Text="Object (Who-Is: one instance or a range such as 100-200; empty asks every device)" />
+                                <TextBox Text="{Binding ObjectText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Object" />
+                                <TextBlock Text="Property" />
+                                <TextBox Text="{Binding PropertyText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Property" />
+                                <TextBlock Text="Value (Write-Property)" />
+                                <TextBox Text="{Binding ValueText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Value" />
+                                <TextBlock Text="Priority (Write-Property, 1–16, optional)" />
+                                <TextBox Text="{Binding PriorityText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Priority" />
+                                <StackPanel Orientation="Horizontal" Margin="0,4">
+                                    <Button Content="Build" Command="{Binding BuildCommand}" />
+                                    <Button Content="Send" Command="{Binding SendCommand}" FontWeight="SemiBold" ToolTip="Who-Is is broadcast; the others go to the device selected in the network map." />
+                                </StackPanel>
+                                <TextBlock Text="APDU" />
+                                <TextBox Text="{Binding BuiltApdu}" IsReadOnly="True" FontFamily="Consolas" TextWrapping="Wrap" />
+                                <TextBlock Style="{StaticResource Hint}" Text="Build puts the whole B/IP frame in the decoder on the left." />
+                            </StackPanel>
+                        </GroupBox>
+                    </Grid>
+                </TabItem>
+                <!-- 5: BACnet/SC -->
+                <TabItem Header="BACnet/SC" DataContext="{Binding Sc}">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" MinHeight="120" />
+                            <RowDefinition Height="5" />
+                            <RowDefinition Height="2*" MinHeight="120" />
+                        </Grid.RowDefinitions>
+
+                        <!-- settings and certificate check -->
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="470" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <GroupBox Header="Connection" Padding="4" IsEnabled="{Binding IsConnected, Converter={x:Static vm:InvertBool.Instance}}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition />
+                                    </Grid.RowDefinitions>
+                                    <Label Content="Primary hub" />
+                                    <TextBox Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding PrimaryHub, UpdateSourceTrigger=PropertyChanged}" ToolTip="wss://host:port/ — the host must match a name in the hub's certificate." />
+                                    <Label Grid.Row="1" Content="Failover hub" />
+                                    <TextBox Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding FailoverHub, UpdateSourceTrigger=PropertyChanged}" ToolTip="Optional. Used while the primary hub is unreachable; we go back to the primary when it returns." />
+                                    <Label Grid.Row="2" Content="Our certificate" />
+                                    <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding CertificatePath, UpdateSourceTrigger=PropertyChanged}" ToolTip="Operational certificate with its private key: .pfx/.p12, a .pem with the .key next to it, or store:THUMBPRINT (CurrentUser\My)." />
+                                    <Button Grid.Row="2" Grid.Column="2" Content="Browse…" MinWidth="0" Command="{Binding BrowseCertificateCommand}" />
+                                    <Label Grid.Row="3" Content="Password" />
+                                    <PasswordBox x:Name="ScPassword" Grid.Row="3" Grid.Column="1" Margin="3" Padding="2" ToolTip="Password of the .pfx. Kept in memory only, never saved." />
+                                    <Label Grid.Row="4" Content="Site CA" />
+                                    <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding CaPath, UpdateSourceTrigger=PropertyChanged}" ToolTip="The CA certificate(s) the hub and peers must chain to (PEM bundle, DER or PFX)." />
+                                    <Button Grid.Row="4" Grid.Column="2" Content="Browse…" MinWidth="0" Command="{Binding BrowseCaCommand}" />
+                                    <Label Grid.Row="5" Content="VMAC / UUID" />
+                                    <StackPanel Grid.Row="5" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal">
+                                        <TextBox Text="{Binding VmacText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="VMAC" Width="120" ToolTip="12 hex digits; empty: random each connection." />
+                                        <TextBox Text="{Binding UuidText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Device UUID" Width="255" ToolTip="Our device UUID; empty: random each connection. Must be unique on the site." />
+                                    </StackPanel>
+                                    <Label Grid.Row="6" Content="Direct" />
+                                    <StackPanel Grid.Row="6" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal">
+                                        <CheckBox Content="Open direct connections" IsChecked="{Binding DirectInitiate}" ToolTip="Resolve peers through the hub and connect to those that accept (dc.bsc.bacnet.org); unicasts to them then skip the hub." />
+                                        <Label Content="Accept on" />
+                                        <TextBox Text="{Binding DirectListen, UpdateSourceTrigger=PropertyChanged}" Width="130" ToolTip="Optional ip:port to accept direct connections on, e.g. 0.0.0.0:4443. Empty: we do not accept." />
+                                    </StackPanel>
+                                    <Label Grid.Row="7" Content="Advertised URIs" />
+                                    <TextBox Grid.Row="7" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding DirectUris, UpdateSourceTrigger=PropertyChanged}" ToolTip="wss:// URIs peers should use to reach 'Accept on' (space separated). Empty: derived from the listen address." />
+                                </Grid>
+                            </GroupBox>
+                            <GroupBox Grid.Column="1" Header="Certificate check" Padding="4" Margin="4,0,0,0">
+                                <DockPanel>
+                                    <DockPanel DockPanel.Dock="Top">
+                                        <Button Content="Check" Command="{Binding CheckCertificateCommand}" FontWeight="SemiBold" />
+                                        <TextBlock Text="{Binding CertificateSummary}" VerticalAlignment="Center" Margin="6,0" TextWrapping="Wrap" />
+                                    </DockPanel>
+                                    <ItemsControl ItemsSource="{Binding CertificateCheck}" Margin="2,4">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate DataType="{x:Type vm:ScCheckRow}">
+                                                <Grid Margin="0,1">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="42" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{Binding Mark}" FontWeight="Bold">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Foreground" Value="#15803D" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding Warning}" Value="True">
+                                                                        <Setter Property="Foreground" Value="#B45309" />
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding Ok}" Value="False">
+                                                                        <Setter Property="Foreground" Value="{StaticResource ErrorBrush}" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                    <TextBlock Grid.Column="1" Text="{Binding Text}" TextWrapping="Wrap" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </DockPanel>
+                            </GroupBox>
+                        </Grid>
+
+                        <!-- status -->
+                        <Border Grid.Row="1" Background="White" BorderBrush="#D1D5DB" BorderThickness="1" Margin="3" Padding="6,4">
+                            <StackPanel>
+                                <TextBlock Text="{Binding HubStatus}" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" />
+                                <TextBlock Text="{Binding HubDetail}" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding Identity}" Foreground="{StaticResource SubtleBrush}" />
+                                <TextBlock Text="{Binding DirectSummary}" Foreground="{StaticResource SubtleBrush}" />
+                            </StackPanel>
+                        </Border>
+
+                        <TabControl Grid.Row="2" Margin="3">
+                            <TabItem Header="Connection steps">
+                                <ListBox ItemsSource="{Binding Steps}" FontFamily="Consolas" FontSize="12" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding}" TextWrapping="Wrap" />
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </TabItem>
+                            <TabItem Header="{Binding Attempts.Count}" HeaderStringFormat="Failed attempts ({0})">
+                                <DataGrid ItemsSource="{Binding Attempts}" IsReadOnly="True">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="Time" Binding="{Binding Time}" Width="65" />
+                                        <DataGridTextColumn Header="Hub" Binding="{Binding Hub}" Width="170" />
+                                        <DataGridTextColumn Header="Step" Binding="{Binding Step}" Width="110" FontWeight="SemiBold" />
+                                        <DataGridTextColumn Header="Error" Binding="{Binding Code}" Width="150" Foreground="{StaticResource ErrorBrush}" />
+                                        <DataGridTextColumn Header="Why" Binding="{Binding Message}" Width="2*">
+                                            <DataGridTextColumn.ElementStyle>
+                                                <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap" /></Style>
+                                            </DataGridTextColumn.ElementStyle>
+                                        </DataGridTextColumn>
+                                        <DataGridTextColumn Header="Certificate" Binding="{Binding Certificate}" Width="*">
+                                            <DataGridTextColumn.ElementStyle>
+                                                <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap" /></Style>
+                                            </DataGridTextColumn.ElementStyle>
+                                        </DataGridTextColumn>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </TabItem>
+                            <TabItem Header="{Binding DirectConnections.Count}" HeaderStringFormat="Direct connections ({0})">
+                                <DataGrid ItemsSource="{Binding DirectConnections}" IsReadOnly="True">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="Peer VMAC" Binding="{Binding Vmac}" Width="130" FontFamily="Consolas" />
+                                        <DataGridTextColumn Header="Opened by" Binding="{Binding Way}" Width="90" />
+                                        <DataGridTextColumn Header="Address" Binding="{Binding Peer}" Width="200" />
+                                        <DataGridTextColumn Header="Certificate" Binding="{Binding Certificate}" Width="150" />
+                                        <DataGridTextColumn Header="Since" Binding="{Binding Since}" Width="65" />
+                                        <DataGridTextColumn Header="Device UUID" Binding="{Binding Uuid}" Width="*" />
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </TabItem>
+                        </TabControl>
+
+                        <GridSplitter Grid.Row="3" HorizontalAlignment="Stretch" Background="#E5E7EB" />
+
+                        <!-- traffic log -->
+                        <DockPanel Grid.Row="4">
+                            <WrapPanel DockPanel.Dock="Top">
+                                <TextBlock Text="BVLC-SC traffic" Style="{StaticResource PanelTitle}" />
+                                <CheckBox Content="Hide heartbeats" IsChecked="{Binding HideHeartbeats}" />
+                                <CheckBox Content="Pause" IsChecked="{Binding PauseTraffic}" />
+                                <Button Content="Clear" Command="{Binding ClearTrafficCommand}" />
+                                <Button Content="Decode" Command="{Binding DecodeSelectedCommand}" ToolTip="Open the selected message's NPDU in the decoder (or double-click a row)." />
+                                <TextBlock Text="{Binding TrafficCount}" VerticalAlignment="Center" Margin="6,0" Foreground="{StaticResource SubtleBrush}" />
+                            </WrapPanel>
+                            <TextBox DockPanel.Dock="Bottom" Text="{Binding SelectedTraffic.Hex, Mode=OneWay}" AutomationProperties.Name="Selected message in hex" IsReadOnly="True" FontFamily="Consolas" Height="38" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" ToolTip="The whole BVLC-SC message in hex." />
+                            <DataGrid x:Name="ScTrafficGrid" ItemsSource="{Binding Traffic}" SelectedItem="{Binding SelectedTraffic}" IsReadOnly="True" EnableRowVirtualization="True" MouseDoubleClick="OnScTrafficDoubleClick" FontFamily="Consolas" FontSize="12">
+                                <DataGrid.RowStyle>
+                                    <Style TargetType="DataGridRow">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsError}" Value="True">
+                                                <Setter Property="Foreground" Value="{StaticResource ErrorBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DataGrid.RowStyle>
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Time" Binding="{Binding TimeText}" Width="90" />
+                                    <DataGridTextColumn Header="Dir" Binding="{Binding Direction}" Width="32" />
+                                    <DataGridTextColumn Header="Peer" Binding="{Binding Peer}" Width="150" />
+                                    <DataGridTextColumn Header="Function" Binding="{Binding Function}" Width="170" FontWeight="SemiBold" />
+                                    <DataGridTextColumn Header="Msg ID" Binding="{Binding Id}" Width="55" />
+                                    <DataGridTextColumn Header="Originating" Binding="{Binding Source}" Width="130" />
+                                    <DataGridTextColumn Header="Destination" Binding="{Binding Target}" Width="130" />
+                                    <DataGridTextColumn Header="Octets" Binding="{Binding Length}" Width="50" />
+                                    <DataGridTextColumn Header="Detail" Binding="{Binding Detail}" Width="*" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </DockPanel>
+                    </Grid>
+                </TabItem>
+
+                <!-- 6: simulator control panel -->
+                <TabItem Header="Simulator" DataContext="{Binding Simulator}">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" MinHeight="150" />
+                            <RowDefinition Height="5" />
+                            <RowDefinition Height="110" MinHeight="60" />
+                        </Grid.RowDefinitions>
+
+                        <!-- device settings -->
+                        <GroupBox Header="Simulated device" Padding="4">
+                            <DockPanel>
+                                <WrapPanel DockPanel.Dock="Top" IsEnabled="{Binding IsRunning, Converter={x:Static vm:InvertBool.Instance}}">
+                                    <Label Content="Instance" />
+                                    <TextBox Text="{Binding Instance, UpdateSourceTrigger=PropertyChanged}" Width="70" ToolTip="Device instance (ignored for a .bacdev.json emulation, which has its own)." />
+                                    <Label Content="Name" />
+                                    <TextBox Text="{Binding DeviceName, UpdateSourceTrigger=PropertyChanged}" Width="150" />
+                                    <Label Content="Objects" />
+                                    <TextBox Text="{Binding ObjectCounts, UpdateSourceTrigger=PropertyChanged}" Width="280" ToolTip="type:count, e.g. ai:4,ao:2,bv:2,msv:1,tl:1,sch:1,cal:1. Inputs follow gentle functions so COV and trend logs have something to show. Schedule n commands binary-value n at priority 16 (weekdays 07:00–18:00); cal is a holiday calendar; file gives configuration files for backup and restore; nc:1 makes analog and binary inputs and values report alarms (out of range, change of state) through notification-class 1; ee:n adds Event Enrollments that report multi-state-value n in state 3 (algorithmic reporting)." />
+                                    <Label Content="Stand-in password" />
+                                    <TextBox Text="{Binding Password, UpdateSourceTrigger=PropertyChanged}" Width="90" ToolTip="For testing DeviceCommunicationControl / ReinitializeDevice. Never a real device's password." />
+                                </WrapPanel>
+                                <WrapPanel DockPanel.Dock="Top" IsEnabled="{Binding IsRunning, Converter={x:Static vm:InvertBool.Instance}}">
+                                    <Label Content="Profile" />
+                                    <TextBox Text="{Binding ProfilePath, UpdateSourceTrigger=PropertyChanged}" Width="380" ToolTip="Optional: a simulator profile (bactb sim --save) or an emulation (*.bacdev.json from bactb clone). Empty: use the object counts." />
+                                    <Button Content="Browse…" MinWidth="0" Command="{Binding BrowseProfileCommand}" />
+                                </WrapPanel>
+                                <WrapPanel DockPanel.Dock="Top" IsEnabled="{Binding IsRunning, Converter={x:Static vm:InvertBool.Instance}}">
+                                    <RadioButton Content="BACnet/IP" IsChecked="{Binding OnBip, Mode=OneWay}" GroupName="SimLink" VerticalAlignment="Center" Margin="4,0" />
+                                    <RadioButton Content="MS/TP" IsChecked="{Binding OnMstp}" GroupName="SimLink" VerticalAlignment="Center" Margin="4,0,8,0" />
+                                    <StackPanel Orientation="Horizontal" Visibility="{Binding OnBip, Converter={StaticResource BoolToVisibility}}">
+                                        <Label Content="Interface" />
+                                        <ComboBox ItemsSource="{Binding Interfaces}" SelectedItem="{Binding Interface}" Width="240" />
+                                        <Label Content="UDP port" />
+                                        <TextBox Text="{Binding Port, UpdateSourceTrigger=PropertyChanged}" Width="55" ToolTip="Shared with other BACnet software on this PC: the device hears broadcasts here and answers from its own port." />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Visibility="{Binding OnMstp, Converter={StaticResource BoolToVisibility}}">
+                                        <Label Content="Line" />
+                                        <ComboBox ItemsSource="{Binding SerialPorts}" Text="{Binding MstpLine, UpdateSourceTrigger=PropertyChanged}" IsEditable="True" Width="140"
+                                                  ToolTip="The RS-485 adapter's serial port, or pipe:NAME for a named-pipe bus. Nothing is chosen for you. A serial port is opened only on Start, after you confirm." />
+                                        <Button Content="↻" MinWidth="0" AutomationProperties.Name="Refresh the list" Command="{Binding RefreshPortsCommand}" ToolTip="List the serial ports again." />
+                                        <Label Content="Baud" />
+                                        <TextBox Text="{Binding MstpBaud, UpdateSourceTrigger=PropertyChanged}" Width="55" />
+                                        <Label Content="MAC" />
+                                        <TextBox Text="{Binding MstpMac, UpdateSourceTrigger=PropertyChanged}" Width="35" ToolTip="0–127 for a master, 0–254 for a slave (128–254 is the slaves' usual range)." />
+                                        <Label Content="Max__Master" />
+                                        <TextBox Text="{Binding MstpMaxMaster, UpdateSourceTrigger=PropertyChanged}" Width="35" />
+                                        <Label Content="Node" />
+                                        <ComboBox ItemsSource="{x:Static vm:SimulatorViewModel.MstpRoles}" SelectedItem="{Binding MstpRole}" Width="130"
+                                                  ToolTip="Master: in the token ring all the time. Low-impact master: joins only to send (I-Am, COV notifications) and leaves after 5 s idle. Slave: never holds the token, only answers requests addressed to it; Who-Is cannot find it." />
+                                    </StackPanel>
+                                </WrapPanel>
+                                <TextBlock DockPanel.Dock="Top" Text="{Binding MstpImpact}" TextWrapping="Wrap" Margin="6,2" Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
+                                           Visibility="{Binding OnMstp, Converter={StaticResource BoolToVisibility}}" />
+                                <WrapPanel>
+                                    <Button Content="Start simulator" Command="{Binding StartCommand}" FontWeight="SemiBold" />
+                                    <Button Content="Stop" Command="{Binding StopCommand}" />
+                                    <Button Content="Send I-Am" Command="{Binding AnnounceCommand}" />
+                                    <CheckBox Content="Off line (answer nothing)" IsChecked="{Binding Offline}" IsEnabled="{Binding IsRunning}" Margin="12,0,0,0"
+                                              ToolTip="The device stops answering requests and Who-Is, as if it lost power or its cable. Untick to bring it back." />
+                                    <TextBlock Text="{Binding Status}" VerticalAlignment="Center" Margin="12,0" TextWrapping="Wrap" />
+                                </WrapPanel>
+                            </DockPanel>
+                        </GroupBox>
+
+                        <!-- live counters -->
+                        <Border Grid.Row="1" Background="White" BorderBrush="#D1D5DB" BorderThickness="1" Margin="3" Padding="6,4">
+                            <TextBlock Text="{Binding Counters}" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" />
+                        </Border>
+
+                        <!-- objects and the selected object's controls -->
+                        <Grid Grid.Row="2">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="330" />
+                            </Grid.ColumnDefinitions>
+                            <DataGrid ItemsSource="{Binding Objects}" SelectedItem="{Binding SelectedObject}" IsReadOnly="True" Margin="3">
+                                <DataGrid.RowStyle>
+                                    <Style TargetType="DataGridRow">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding OutOfService}" Value="True">
+                                                <Setter Property="Background" Value="#FEF3C7" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding IsFault}" Value="True">
+                                                <Setter Property="Foreground" Value="{StaticResource ErrorBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DataGrid.RowStyle>
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Object" Binding="{Binding IdText}" Width="135" />
+                                    <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="70" />
+                                    <DataGridTextColumn Header="Present value" Binding="{Binding Value}" Width="100" FontWeight="SemiBold" />
+                                    <DataGridCheckBoxColumn Header="OOS" Binding="{Binding OutOfService, Mode=OneWay}" Width="40" />
+                                    <DataGridTextColumn Header="Reliability" Binding="{Binding Reliability}" Width="120" />
+                                    <DataGridTextColumn Header="Status flags" Binding="{Binding Flags}" Width="120" />
+                                    <DataGridTextColumn Header="Priority" Binding="{Binding Priority}" Width="55" />
+                                    <DataGridTextColumn Header="Function" Binding="{Binding Function}" Width="*" MinWidth="120" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                            <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
+                            <StackPanel Margin="3">
+                                <GroupBox Header="{Binding SelectedObject.IdText, FallbackValue=Selected object, TargetNullValue=Selected object}" Padding="4">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition />
+                                        </Grid.RowDefinitions>
+                                        <Label Content="Value" />
+                                        <TextBox Grid.Column="1" Text="{Binding EditValue, UpdateSourceTrigger=PropertyChanged}" ToolTip="Analog: a number. Binary: active / inactive (or 1 / 0). Multi-state: the state number." />
+                                        <Button Grid.Column="2" Content="Set" MinWidth="0" Command="{Binding ApplyValueCommand}"
+                                                ToolTip="Inputs and values: Present_Value (a running function is held). Commandable objects: Relinquish_Default, so commands from the network still win." />
+                                        <Label Grid.Row="1" Content="Reliability" />
+                                        <ComboBox Grid.Row="1" Grid.Column="1" ItemsSource="{x:Static vm:SimulatorViewModel.Reliabilities}" SelectedItem="{Binding EditReliability}" />
+                                        <Button Grid.Row="1" Grid.Column="2" Content="Set" MinWidth="0" Command="{Binding ApplyReliabilityCommand}" ToolTip="Anything but no-fault-detected sets the fault status flag." />
+                                        <Button Grid.Row="2" Grid.ColumnSpan="3" Content="Out of service on / off" Command="{Binding ToggleOutOfServiceCommand}"
+                                                ToolTip="Out of service: the value stops following the function and can be written from the network." />
+                                        <Button Grid.Row="3" Grid.ColumnSpan="3" Content="Hold value / resume function" Command="{Binding ToggleFunctionCommand}" />
+                                    </Grid>
+                                </GroupBox>
+                                <GroupBox Header="Fault rules (live)" Padding="4">
+                                    <DockPanel>
+                                        <DockPanel DockPanel.Dock="Top">
+                                            <Button DockPanel.Dock="Right" Content="Add" MinWidth="0" Command="{Binding AddFaultCommand}" />
+                                            <TextBox Text="{Binding FaultText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Fault rule"
+                                                     ToolTip="As bactb sim --fault: filters service= object= property= every= chance= limit=; actions error=CLASS:CODE, reject=, abort=, drop, delay=MS, duplicate, wrong-invoke-id, oversize, drop-segment=N, swap-segments, window=N." />
+                                        </DockPanel>
+                                        <Button DockPanel.Dock="Bottom" Content="Remove selected" HorizontalAlignment="Left" Command="{Binding RemoveFaultCommand}" />
+                                        <ListBox ItemsSource="{Binding Faults}" SelectedItem="{Binding SelectedFault}" Height="80" FontFamily="Consolas" FontSize="12" Margin="3" />
+                                    </DockPanel>
+                                </GroupBox>
+                            </StackPanel>
+                            </ScrollViewer>
+                        </Grid>
+
+                        <GridSplitter Grid.Row="3" HorizontalAlignment="Stretch" Background="#E5E7EB" />
+
+                        <!-- device log -->
+                        <DockPanel Grid.Row="4">
+                            <WrapPanel DockPanel.Dock="Top">
+                                <TextBlock Text="Device log" Style="{StaticResource PanelTitle}" />
+                                <Button Content="Clear" Command="{Binding ClearLogCommand}" />
+                            </WrapPanel>
+                            <ListBox ItemsSource="{Binding Log}" FontFamily="Consolas" FontSize="12" BorderThickness="0" local:Copyable.Enabled="True" AutomationProperties.Name="Device log" />
+                        </DockPanel>
+                    </Grid>
+                </TabItem>
+
+                <!-- 7: BACnet/IP analyzer -->
+                <TabItem Header="IP analyzer" DataContext="{Binding Analyzer}">
+                    <DockPanel>
+                        <!-- sources -->
+                        <GroupBox DockPanel.Dock="Top" Header="Source (passive: nothing is sent)" Padding="4" IsEnabled="{Binding IsRunning, Converter={x:Static vm:InvertBool.Instance}}">
+                            <StackPanel>
+                                <WrapPanel>
+                                    <Button Content="Open capture…" Command="{Binding OpenFileCommand}" FontWeight="SemiBold" ToolTip="A PCAPNG or pcap file (Wireshark, tcpdump, bactb ip capture, the Pi sniffer's export)." />
+                                    <Separator Margin="6,2" />
+                                    <Label Content="Live (Npcap)" FontWeight="SemiBold" />
+                                    <ComboBox ItemsSource="{Binding CaptureDevices}" SelectedItem="{Binding CaptureDevice}" Width="300" AutomationProperties.Name="Live capture device" ToolTip="{Binding NpcapStatus}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock>
+                                                    <Run Text="{Binding Description, Mode=OneWay}" />
+                                                    <Run Text="{Binding Addresses[0], Mode=OneWay, FallbackValue=''}" Foreground="{StaticResource SubtleBrush}" />
+                                                </TextBlock>
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                    <Button Content="↻" MinWidth="0" AutomationProperties.Name="Refresh the list" Command="{Binding RefreshDevicesCommand}" ToolTip="Look for Npcap and the capture devices again (after installing Npcap or plugging in an adapter)." />
+                                    <Label Content="Filter" />
+                                    <TextBox Text="{Binding CaptureFilter, UpdateSourceTrigger=PropertyChanged}" Width="170" ToolTip="Capture filter (BPF). Any UDP port carrying BVLC is decoded." />
+                                    <Label Content="Save to" />
+                                    <TextBox Text="{Binding SavePath, UpdateSourceTrigger=PropertyChanged}" Width="170" ToolTip="Optional PCAPNG file for the captured frames (opens in Wireshark)." />
+                                    <Button Content="Browse…" Command="{Binding BrowseSaveCommand}" />
+                                    <Label Content="Rotate MB" />
+                                    <TextBox Text="{Binding RotateMegabytes, UpdateSourceTrigger=PropertyChanged}" Width="40" ToolTip="Optional: a rolling log. A new file (NAME-0001.pcapng, NAME-0002.pcapng …) every this many megabytes. Empty: one file." />
+                                    <Label Content="keep" />
+                                    <TextBox Text="{Binding KeepFiles, UpdateSourceTrigger=PropertyChanged}" Width="32" ToolTip="With Rotate MB: how many files to keep; the oldest is deleted." />
+                                    <Button Content="Start capture" Command="{Binding StartCaptureCommand}" />
+                                </WrapPanel>
+                                <WrapPanel>
+                                    <Label Content="Pi sniffer" FontWeight="SemiBold" />
+                                    <TextBox Text="{Binding SnifferUrl, UpdateSourceTrigger=PropertyChanged}" Width="220" ToolTip="The BACnetIpPacketSniffer, e.g. 192.168.1.50 or http://192.168.1.50:8000." />
+                                    <Label Content="API key" />
+                                    <PasswordBox x:Name="SnifferKey" Width="110" Margin="3" Padding="2" ToolTip="Sent as X-API-Key if the sniffer asks for one. Kept in memory only." />
+                                    <CheckBox Content="Live feed" IsChecked="{Binding SnifferLive}" ToolTip="Follow the live WebSocket feed; untick to download the stored packets." />
+                                    <Button Content="Connect" Command="{Binding StartSnifferCommand}" />
+                                    <TextBlock Text="{Binding NpcapStatus}" VerticalAlignment="Center" Margin="12,0" Foreground="{StaticResource SubtleBrush}" TextWrapping="Wrap" MaxWidth="700" ToolTip="{Binding NpcapStatus}" />
+                                </WrapPanel>
+                            </StackPanel>
+                        </GroupBox>
+
+                        <Border DockPanel.Dock="Top" Background="White" BorderBrush="#D1D5DB" BorderThickness="1" Margin="3" Padding="6,4">
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="Clear" Command="{Binding ClearCommand}" />
+                                <Button DockPanel.Dock="Right" Content="Save report…" Command="{Binding SaveReportCommand}" ToolTip="The health report so far, as PDF or HTML (pick the type in the dialog)." />
+                                <Button DockPanel.Dock="Right" Content="Stop" Command="{Binding StopCommand}" FontWeight="SemiBold" />
+                                <TextBlock Text="{Binding Summary}" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            </DockPanel>
+                        </Border>
+
+                        <TabControl Margin="3">
+                            <TabItem Header="{Binding Packets.Count}" HeaderStringFormat="Packets ({0})">
+                                <DockPanel>
+                                    <WrapPanel DockPanel.Dock="Top">
+                                        <Label Content="Find" />
+                                        <TextBox Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged, Delay=250}" Width="200" ToolTip="Shows packets whose source, destination, BVLC function or summary contains this text." />
+                                        <CheckBox Content="Problems only" IsChecked="{Binding ProblemsOnly}" ToolTip="Malformed packets, Error, Reject and Abort." />
+                                        <CheckBox Content="Hide broadcasts" IsChecked="{Binding HideBroadcasts}" />
+                                        <Button Content="Decode" Command="{Binding DecodeSelectedCommand}" ToolTip="Open the selected packet in the decoder (or double-click a row)." />
+                                    </WrapPanel>
+                                    <TextBox DockPanel.Dock="Bottom" Text="{Binding SelectedPacket.Hex, Mode=OneWay}" AutomationProperties.Name="Selected packet in hex" IsReadOnly="True" FontFamily="Consolas" Height="38" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" ToolTip="The UDP payload (BVLC onwards) in hex." />
+                                    <DataGrid x:Name="IpPacketGrid" ItemsSource="{Binding PacketsView}" SelectedItem="{Binding SelectedPacket}" IsReadOnly="True" EnableRowVirtualization="True"
+                                              MouseDoubleClick="OnIpPacketDoubleClick" FontFamily="Consolas" FontSize="12">
+                                        <DataGrid.RowStyle>
+                                            <Style TargetType="DataGridRow">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsProblem}" Value="True">
+                                                        <Setter Property="Foreground" Value="{StaticResource ErrorBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </DataGrid.RowStyle>
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="No." Binding="{Binding Number}" Width="55" />
+                                            <DataGridTextColumn Header="Time" Binding="{Binding TimeText}" Width="90" />
+                                            <DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="150" />
+                                            <DataGridTextColumn Header="Destination" Binding="{Binding Destination}" Width="150" />
+                                            <DataGridTextColumn Header="BVLC" Binding="{Binding Bvlc}" Width="175" />
+                                            <DataGridTextColumn Header="Kind" Binding="{Binding Kind}" Width="150" />
+                                            <DataGridTextColumn Header="Summary" Binding="{Binding Summary}" Width="*" />
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </DockPanel>
+                            </TabItem>
+                            <TabItem Header="{Binding FindingsHeader}">
+                                <DataGrid ItemsSource="{Binding Findings}" IsReadOnly="True">
+                                    <DataGrid.RowStyle>
+                                        <Style TargetType="DataGridRow">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsWarning}" Value="True">
+                                                    <Setter Property="Foreground" Value="#B45309" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsProblem}" Value="True">
+                                                    <Setter Property="Foreground" Value="{StaticResource ErrorBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </DataGrid.RowStyle>
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="Severity" Binding="{Binding Severity}" Width="75" FontWeight="SemiBold" />
+                                        <DataGridTextColumn Header="Check" Binding="{Binding Kind}" Width="140" />
+                                        <DataGridTextColumn Header="What" Binding="{Binding Text}" Width="*">
+                                            <DataGridTextColumn.ElementStyle>
+                                                <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap" /></Style>
+                                            </DataGridTextColumn.ElementStyle>
+                                        </DataGridTextColumn>
+                                        <DataGridTextColumn Header="Who" Binding="{Binding Who}" Width="150" />
+                                        <DataGridTextColumn Header="First seen" Binding="{Binding First}" Width="75" />
+                                        <DataGridTextColumn Header="Count" Binding="{Binding Count}" Width="55" />
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </TabItem>
+                            <TabItem Header="{Binding Devices.Count}" HeaderStringFormat="Devices ({0})">
+                                <DataGrid ItemsSource="{Binding Devices}" IsReadOnly="True">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="Address" Binding="{Binding Value.Address}" Width="170" />
+                                        <DataGridTextColumn Header="Instance" Binding="{Binding Value.Instance}" Width="75" FontWeight="SemiBold" />
+                                        <DataGridTextColumn Header="Requests in" Binding="{Binding Value.RequestsReceived}" Width="80" />
+                                        <DataGridTextColumn Header="Requests out" Binding="{Binding Value.RequestsSent}" Width="85" />
+                                        <DataGridTextColumn Header="Replies" Binding="{Binding Value.Replies}" Width="60" />
+                                        <DataGridTextColumn Header="Timeouts" Binding="{Binding Value.Timeouts}" Width="65" />
+                                        <DataGridTextColumn Header="Retries" Binding="{Binding Value.Retries}" Width="60" />
+                                        <DataGridTextColumn Header="Rejects" Binding="{Binding Value.Rejects}" Width="60" />
+                                        <DataGridTextColumn Header="Aborts" Binding="{Binding Value.Aborts}" Width="55" />
+                                        <DataGridTextColumn Header="Median ms" Binding="{Binding Value.MedianMs}" Width="75" />
+                                        <DataGridTextColumn Header="Max ms" Binding="{Binding Value.MaxMs}" Width="65" />
+                                        <DataGridTextColumn Header="COV" Binding="{Binding Value.Cov}" Width="50" />
+                                        <DataGridTextColumn Header="Broadcasts" Binding="{Binding Value.Broadcasts}" Width="75" />
+                                        <DataGridTextColumn Header="Errors" Binding="{Binding Value.Errors}" Width="*" />
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </TabItem>
+                            <TabItem Header="{Binding Transactions.Count}" HeaderStringFormat="Transactions ({0})">
+                                <DataGrid ItemsSource="{Binding Transactions}" IsReadOnly="True" EnableRowVirtualization="True">
+                                    <DataGrid.RowStyle>
+                                        <Style TargetType="DataGridRow">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsBad}" Value="True">
+                                                    <Setter Property="Foreground" Value="{StaticResource ErrorBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </DataGrid.RowStyle>
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="Time" Binding="{Binding Time}" Width="90" />
+                                        <DataGridTextColumn Header="Client" Binding="{Binding Client}" Width="160" />
+                                        <DataGridTextColumn Header="Server" Binding="{Binding Server}" Width="160" />
+                                        <DataGridTextColumn Header="Invoke" Binding="{Binding Invoke}" Width="55" />
+                                        <DataGridTextColumn Header="Service" Binding="{Binding Service}" Width="170" />
+                                        <DataGridTextColumn Header="Outcome" Binding="{Binding Outcome}" Width="*" FontWeight="SemiBold" />
+                                        <DataGridTextColumn Header="ms" Binding="{Binding LatencyMs}" Width="60" />
+                                        <DataGridTextColumn Header="Segments" Binding="{Binding Segments}" Width="70" />
+                                        <DataGridTextColumn Header="Retries" Binding="{Binding Retries}" Width="60" />
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </TabItem>
+                            <TabItem Header="Broadcasts and services">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <DataGrid ItemsSource="{Binding Broadcasters}" IsReadOnly="True" Margin="0,0,3,0">
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="Broadcasts from" Binding="{Binding Value.Name}" Width="*" />
+                                            <DataGridTextColumn Header="Count" Binding="{Binding Value.Count}" Width="70" />
+                                            <DataGridTextColumn Header="Per minute" Binding="{Binding Value.PerMinute}" Width="80" />
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                    <DataGrid Grid.Column="1" ItemsSource="{Binding Services}" IsReadOnly="True" Margin="3,0,0,0">
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="Service" Binding="{Binding Value.Name}" Width="*" />
+                                            <DataGridTextColumn Header="Count" Binding="{Binding Value.Count}" Width="70" />
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </Grid>
+                            </TabItem>
+                        </TabControl>
+                    </DockPanel>
+                </TabItem>
+
+                <!-- 8: MS/TP analyzer (agent, file, local listen-only port, simulated bus) -->
+                <TabItem Header="MS/TP analyzer" DataContext="{Binding Mstp}">
+                    <DockPanel>
+                        <GroupBox DockPanel.Dock="Top" Header="Source (passive: nothing is ever sent on the trunk)" Padding="4" IsEnabled="{Binding IsRunning, Converter={x:Static vm:InvertBool.Instance}}">
+                            <StackPanel>
+                                <WrapPanel>
+                                    <Label Content="Remote agent" FontWeight="SemiBold" />
+                                    <TextBox Text="{Binding AgentAddress, UpdateSourceTrigger=PropertyChanged}" Width="190" ToolTip="The bactb-agent on a Raspberry Pi: host or host:port (default port 47900), with or without agent://." />
+                                    <Label Content="Token" />
+                                    <PasswordBox x:Name="AgentToken" Width="120" Margin="3" Padding="2" ToolTip="The agent's token (bactb-agent init). Kept in memory only, never saved." />
+                                    <Label Content="Fingerprint" />
+                                    <TextBox Text="{Binding AgentFingerprint, UpdateSourceTrigger=PropertyChanged}" Width="150" ToolTip="Optional: the SHA-256 fingerprint from 'bactb-agent fingerprint'. Empty: trust on first use and pin it in known-agents.json; a changed certificate is refused." />
+                                    <CheckBox Content="Accept intercepted TLS" IsChecked="{Binding AcceptIntercepted}" ToolTip="Connect even when an antivirus web shield or proxy re-signs the agent's TLS. That program can then read the token and the traffic." />
+                                    <Button Content="Connect" Command="{Binding ConnectAgentCommand}" FontWeight="SemiBold" />
+                                </WrapPanel>
+                                <TextBlock Text="{Binding AgentStatus}" Margin="6,0,6,4" Foreground="{StaticResource SubtleBrush}" TextWrapping="Wrap" />
+                                <WrapPanel>
+                                    <Button Content="Open capture…" Command="{Binding OpenFileCommand}" ToolTip="A PCAPNG/pcap with MS/TP frames (link type 165) or a .bactbraw serial log from bactb mstp capture --raw." />
+                                    <Separator Margin="6,2" />
+                                    <Label Content="Local port" FontWeight="SemiBold" />
+                                    <ComboBox ItemsSource="{Binding SerialPorts}" SelectedItem="{Binding SerialPort}" Width="90" ToolTip="The listen-only RS-485 adapter. Nothing is chosen for you: pick the right port." />
+                                    <Button Content="↻" MinWidth="0" AutomationProperties.Name="Refresh the list" Command="{Binding RefreshPortsCommand}" ToolTip="List the serial ports again." />
+                                    <Label Content="Baud" />
+                                    <ComboBox ItemsSource="{Binding Source={x:Static vm:MstpAnalyzerViewModel.BaudRates}}" SelectedItem="{Binding BaudRate}" Width="75" ToolTip="Baud rate for a local port or the simulated bus; also the rate used for timing estimates when opening a pcap file. Agents and raw logs carry their own." />
+                                    <Button Content="Start capture" Command="{Binding StartSerialCommand}" ToolTip="Open the port read-only and decode the trunk. Use a listen-only adapter: never one whose driver is enabled." />
+                                    <Button Content="Start simulated bus" Command="{Binding StartSimulationCommand}" ToolTip="A generated four-master trunk, for trying the views without hardware." />
+                                    <Separator Margin="6,2" />
+                                    <Label Content="Save to" />
+                                    <TextBox Text="{Binding SavePath, UpdateSourceTrigger=PropertyChanged}" Width="170" ToolTip="Optional PCAPNG file (link type 165) for a live source; opens in Wireshark." />
+                                    <Button Content="Browse…" Command="{Binding BrowseSaveCommand}" />
+                                    <Label Content="Rotate MB" />
+                                    <TextBox Text="{Binding RotateMegabytes, UpdateSourceTrigger=PropertyChanged}" Width="40" ToolTip="Optional: a rolling log. A new file (NAME-0001.pcapng, NAME-0002.pcapng …) every this many megabytes. Empty: one file." />
+                                    <Label Content="keep" />
+                                    <TextBox Text="{Binding KeepFiles, UpdateSourceTrigger=PropertyChanged}" Width="32" ToolTip="With Rotate MB: how many files to keep; the oldest is deleted." />
+                                </WrapPanel>
+                            </StackPanel>
+                        </GroupBox>
+
+                        <Border DockPanel.Dock="Top" Background="White" BorderBrush="#D1D5DB" BorderThickness="1" Margin="3" Padding="6,4">
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="Clear" Command="{Binding ClearCommand}" />
+                                <Button DockPanel.Dock="Right" Content="Save report…" Command="{Binding SaveReportCommand}" ToolTip="The health report so far, as PDF or HTML (pick the type in the dialog)." />
+                                <Button DockPanel.Dock="Right" Content="Stop" Command="{Binding StopCommand}" FontWeight="SemiBold" />
+                                <TextBlock Text="{Binding Summary}" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            </DockPanel>
+                        </Border>
+
+                        <TabControl Margin="3">
+                            <TabItem Header="Bus">
+                                <DockPanel>
+                                    <TextBox DockPanel.Dock="Top" Text="{Binding BusText, Mode=OneWay}" AutomationProperties.Name="Bus summary" IsReadOnly="True" FontFamily="Consolas" FontSize="12" TextWrapping="Wrap" BorderThickness="0" Margin="0,0,0,4" />
+                                    <DataGrid ItemsSource="{Binding Nodes}" IsReadOnly="True">
+                                        <DataGrid.RowStyle>
+                                            <Style TargetType="DataGridRow">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Value.IsBad}" Value="True">
+                                                        <Setter Property="Foreground" Value="{StaticResource ErrorBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </DataGrid.RowStyle>
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="MAC" Binding="{Binding Value.Mac}" Width="45" FontWeight="SemiBold" />
+                                            <DataGridTextColumn Header="Role" Binding="{Binding Value.Role}" Width="55" />
+                                            <DataGridTextColumn Header="Frames" Binding="{Binding Value.Frames}" Width="60" />
+                                            <DataGridTextColumn Header="Tokens" Binding="{Binding Value.Tokens}" Width="60" />
+                                            <DataGridTextColumn Header="Missed" Binding="{Binding Value.Missed}" Width="55" />
+                                            <DataGridTextColumn Header="Hold avg ms" Binding="{Binding Value.HoldAvg}" Width="80" />
+                                            <DataGridTextColumn Header="Use max ms" Binding="{Binding Value.UseMax}" Width="80" />
+                                            <DataGridTextColumn Header="PFM answered" Binding="{Binding Value.Pfm}" Width="90" />
+                                            <DataGridTextColumn Header="Requests" Binding="{Binding Value.Requests}" Width="65" />
+                                            <DataGridTextColumn Header="Replies" Binding="{Binding Value.Replies}" Width="60" />
+                                            <DataGridTextColumn Header="Reply avg / max ms" Binding="{Binding Value.ReplyAvgMax}" Width="120" />
+                                            <DataGridTextColumn Header="Late" Binding="{Binding Value.Late}" Width="45" />
+                                            <DataGridTextColumn Header="Errors" Binding="{Binding Value.Errors}" Width="55" />
+                                            <DataGridTextColumn Header="CRC" Binding="{Binding Value.Crc}" Width="45" />
+                                            <DataGridTextColumn Header="Drop-outs" Binding="{Binding Value.Drops}" Width="*" />
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </DockPanel>
+                            </TabItem>
+                            <TabItem Header="{Binding Frames.Count}" HeaderStringFormat="Frames ({0})">
+                                <DockPanel>
+                                    <WrapPanel DockPanel.Dock="Top">
+                                        <Label Content="Find" />
+                                        <TextBox Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged, Delay=250}" Width="200" ToolTip="Shows frames whose type, status or summary contains this text, or whose source or destination MAC is this number." />
+                                        <CheckBox Content="Hide token and poll frames" IsChecked="{Binding HideTokens}" ToolTip="Token, Poll-For-Master and its reply make up most of a quiet trunk. Broken ones are always shown." />
+                                        <CheckBox Content="Problems only" IsChecked="{Binding ProblemsOnly}" ToolTip="CRC errors, truncated and too-long frames, and Error, Reject and Abort replies." />
+                                        <Button Content="Decode" Command="{Binding DecodeSelectedCommand}" ToolTip="Open the selected frame in the decoder (or double-click a row)." />
+                                    </WrapPanel>
+                                    <TextBox DockPanel.Dock="Bottom" Text="{Binding SelectedFrame.Hex, Mode=OneWay}" IsReadOnly="True" FontFamily="Consolas" Height="38" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" ToolTip="The frame as received (preamble onwards) in hex." />
+                                    <DataGrid ItemsSource="{Binding FramesView}" SelectedItem="{Binding SelectedFrame}" IsReadOnly="True" EnableRowVirtualization="True"
+                                              MouseDoubleClick="OnMstpFrameDoubleClick" FontFamily="Consolas" FontSize="12">
+                                        <DataGrid.RowStyle>
+                                            <Style TargetType="DataGridRow">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsProblem}" Value="True">
+                                                        <Setter Property="Foreground" Value="{StaticResource ErrorBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </DataGrid.RowStyle>
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="No." Binding="{Binding Number}" Width="60" />
+                                            <DataGridTextColumn Header="Time s" Binding="{Binding Time}" Width="90" />
+                                            <DataGridTextColumn Header="Gap ms" Binding="{Binding Gap}" Width="60" />
+                                            <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="90" />
+                                            <DataGridTextColumn Header="Type" Binding="{Binding Type}" Width="230" />
+                                            <DataGridTextColumn Header="Src" Binding="{Binding Source}" Width="40" />
+                                            <DataGridTextColumn Header="Dst" Binding="{Binding Destination}" Width="40" />
+                                            <DataGridTextColumn Header="Len" Binding="{Binding Length}" Width="40" />
+                                            <DataGridTextColumn Header="Summary" Binding="{Binding Summary}" Width="*" />
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </DockPanel>
+                            </TabItem>
+                            <TabItem Header="{Binding EventsHeader}">
+                                <DataGrid ItemsSource="{Binding Events}" IsReadOnly="True" EnableRowVirtualization="True">
+                                    <DataGrid.RowStyle>
+                                        <Style TargetType="DataGridRow">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsProblem}" Value="True">
+                                                    <Setter Property="Foreground" Value="{StaticResource ErrorBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </DataGrid.RowStyle>
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="Time s" Binding="{Binding Time}" Width="80" />
+                                        <DataGridTextColumn Header="Event" Binding="{Binding Kind}" Width="120" FontWeight="SemiBold" />
+                                        <DataGridTextColumn Header="Node" Binding="{Binding Node}" Width="50" />
+                                        <DataGridTextColumn Header="What" Binding="{Binding Text}" Width="*" />
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </TabItem>
+                            <TabItem Header="{Binding HintsHeader}">
+                                <ListBox ItemsSource="{Binding Hints}" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding}" TextWrapping="Wrap" Margin="2,3" />
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </TabItem>
+                        </TabControl>
+                    </DockPanel>
+                </TabItem>
+
+                <!-- 9: Testing (compliance, sequences, soak) against the device selected in the network map -->
+                <TabItem Header="Testing" DataContext="{Binding Testing}">
+                    <DockPanel>
+                        <Border DockPanel.Dock="Top" Background="White" BorderBrush="#D1D5DB" BorderThickness="1" Margin="3" Padding="6,4">
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="Stop" Command="{Binding StopCommand}" FontWeight="SemiBold" ToolTip="Stop the running check, sequence or soak (a soak still reports what it has)." />
+                                <TextBlock Text="{Binding DeviceText}" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            </DockPanel>
+                        </Border>
+                        <TabControl Margin="3">
+                            <!-- compliance -->
+                            <TabItem Header="Compliance">
+                                <DockPanel>
+                                    <GroupBox DockPanel.Dock="Top" Header="Compliance check ([135.1] and BTL style; no substitute for them)" Padding="4" IsEnabled="{Binding IsRunning, Converter={x:Static vm:InvertBool.Instance}}">
+                                        <StackPanel>
+                                            <WrapPanel>
+                                                <CheckBox Content="Write tests" IsChecked="{Binding WriteTests}" ToolTip="Command a value object at a free priority (then relinquish), read-only and wrong-datatype writes, COV changes. Never an output unless you name it as the test object. Asks before it runs." />
+                                                <CheckBox Content="DCC test" IsChecked="{Binding DccTest}" ToolTip="DeviceCommunicationControl disable/enable: the device goes quiet for a moment and re-enables itself after 1 minute if we fail to. Asks before it runs." />
+                                                <Label Content="Password" />
+                                                <PasswordBox x:Name="DccPassword" Width="100" Margin="3" Padding="2" ToolTip="The device's DCC/Reinitialize password, if it has one. Used for this run only; kept in memory, never saved." />
+                                                <Label Content="Test object" />
+                                                <TextBox Text="{Binding TestObject, UpdateSourceTrigger=PropertyChanged}" Width="80" ToolTip="Object the write and COV checks may change, e.g. av:5 (default: the first value object with a free priority)." />
+                                                <Label Content="Objects" />
+                                                <TextBox Text="{Binding MaxObjects, UpdateSourceTrigger=PropertyChanged}" Width="50" ToolTip="How many objects are checked one by one." />
+                                                <Label Content="Wait s" />
+                                                <TextBox Text="{Binding WaitSeconds, UpdateSourceTrigger=PropertyChanged}" Width="40" ToolTip="Seconds to wait for COV notifications and I-Am/I-Have." />
+                                            </WrapPanel>
+                                            <WrapPanel>
+                                                <Label Content="PICS" />
+                                                <TextBox Text="{Binding PicsPath, UpdateSourceTrigger=PropertyChanged}" Width="240" ToolTip="Optional EPICS file: services, object types, objects, names and values are compared with the device." />
+                                                <Button Content="Browse…" Command="{Binding BrowsePicsCommand}" />
+                                                <Label Content="EDE" />
+                                                <TextBox Text="{Binding EdePath, UpdateSourceTrigger=PropertyChanged}" Width="240" ToolTip="Optional EDE point list (.csv): names, units, description, limits and notification class are compared with the device." />
+                                                <Button Content="Browse…" Command="{Binding BrowseEdeCommand}" />
+                                                <Button Content="Run check" Command="{Binding RunComplianceCommand}" FontWeight="SemiBold" Margin="12,3,3,3" />
+                                            </WrapPanel>
+                                        </StackPanel>
+                                    </GroupBox>
+                                    <DockPanel DockPanel.Dock="Top" Margin="3">
+                                        <Button DockPanel.Dock="Right" Content="Save PDF…" Command="{Binding SaveCompliancePdfCommand}" />
+                                        <Button DockPanel.Dock="Right" Content="Save HTML…" Command="{Binding SaveComplianceHtmlCommand}" />
+                                        <Button DockPanel.Dock="Right" Content="Save JUnit…" Command="{Binding SaveComplianceJUnitCommand}" />
+                                        <CheckBox DockPanel.Dock="Right" Content="Failures and warnings only" IsChecked="{Binding ProblemsOnly}" />
+                                        <TextBlock Text="{Binding ComplianceSummary}" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    </DockPanel>
+                                    <TextBox DockPanel.Dock="Bottom" Text="{Binding SelectedCheck.Detail, Mode=OneWay}" AutomationProperties.Name="Selected check detail" IsReadOnly="True" Height="54" TextWrapping="Wrap" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" ToolTip="The selected check's detail in full." />
+                                    <DataGrid ItemsSource="{Binding ComplianceView}" SelectedItem="{Binding SelectedCheck}" IsReadOnly="True">
+                                        <DataGrid.RowStyle>
+                                            <Style TargetType="DataGridRow">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsSkip}" Value="True">
+                                                        <Setter Property="Foreground" Value="{StaticResource SubtleBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding IsWarn}" Value="True">
+                                                        <Setter Property="Foreground" Value="#B45309" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding IsFail}" Value="True">
+                                                        <Setter Property="Foreground" Value="{StaticResource ErrorBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </DataGrid.RowStyle>
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="Result" Binding="{Binding Status}" Width="55" FontWeight="SemiBold" />
+                                            <DataGridTextColumn Header="Group" Binding="{Binding Group}" Width="90" />
+                                            <DataGridTextColumn Header="Check" Binding="{Binding Title}" Width="330" />
+                                            <DataGridTextColumn Header="Detail" Binding="{Binding Detail}" Width="*">
+                                                <DataGridTextColumn.ElementStyle>
+                                                    <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap" /></Style>
+                                                </DataGridTextColumn.ElementStyle>
+                                            </DataGridTextColumn>
+                                            <DataGridTextColumn Header="Clause" Binding="{Binding Reference}" Width="110" />
+                                            <DataGridTextColumn Header="ms" Binding="{Binding Ms}" Width="55" />
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </DockPanel>
+                            </TabItem>
+
+                            <!-- sequences -->
+                            <TabItem Header="Sequences">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="2*" />
+                                        <ColumnDefinition Width="5" />
+                                        <ColumnDefinition Width="3*" />
+                                    </Grid.ColumnDefinitions>
+                                    <DockPanel>
+                                        <WrapPanel DockPanel.Dock="Top">
+                                            <Button Content="Open…" Command="{Binding OpenSequenceCommand}" />
+                                            <Button Content="Save…" Command="{Binding SaveSequenceCommand}" />
+                                            <Button Content="Run" Command="{Binding RunSequenceCommand}" FontWeight="SemiBold" ToolTip="Run the sequence against the selected device. A sequence that writes asks first when Confirm writes is on." />
+                                        </WrapPanel>
+                                        <TextBlock DockPanel.Dock="Top" Text="{Binding SequencePath}" Foreground="{StaticResource SubtleBrush}" Margin="4,0" TextTrimming="CharacterEllipsis" />
+                                        <Label DockPanel.Dock="Top" Content="Variables (name=value, one per line; override the sequence's)" />
+                                        <TextBox DockPanel.Dock="Top" Text="{Binding SequenceVariables, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" VerticalContentAlignment="Top" Height="44" FontFamily="Consolas" VerticalScrollBarVisibility="Auto" />
+                                        <TextBox Text="{Binding SequenceText, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" VerticalContentAlignment="Top" AcceptsTab="True" FontFamily="Consolas" FontSize="12"
+                                                 HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" Margin="3"
+                                                 ToolTip="YAML or JSON. Steps: read, write (value, priority), wait, repeat (with ${i}), set, waitCov; expect a value ± tolerance, min/max, error class:code, reject, abort or no answer; within; save; stopOnFail." />
+                                    </DockPanel>
+                                    <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Stretch" />
+                                    <DockPanel Grid.Column="2">
+                                        <DockPanel DockPanel.Dock="Top" Margin="3">
+                                            <Button DockPanel.Dock="Right" Content="Save PDF…" Command="{Binding SaveSequencePdfCommand}" />
+                                            <Button DockPanel.Dock="Right" Content="Save HTML…" Command="{Binding SaveSequenceHtmlCommand}" />
+                                            <Button DockPanel.Dock="Right" Content="Save JUnit…" Command="{Binding SaveSequenceJUnitCommand}" />
+                                            <TextBlock Text="{Binding SequenceSummary}" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                        </DockPanel>
+                                        <DataGrid ItemsSource="{Binding SequenceRows}" IsReadOnly="True">
+                                            <DataGrid.RowStyle>
+                                                <Style TargetType="DataGridRow">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsSkip}" Value="True">
+                                                            <Setter Property="Foreground" Value="{StaticResource SubtleBrush}" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding IsFail}" Value="True">
+                                                            <Setter Property="Foreground" Value="{StaticResource ErrorBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </DataGrid.RowStyle>
+                                            <DataGrid.Columns>
+                                                <DataGridTextColumn Header="Result" Binding="{Binding Status}" Width="55" FontWeight="SemiBold" />
+                                                <DataGridTextColumn Header="Step" Binding="{Binding Id}" Width="130" />
+                                                <DataGridTextColumn Header="Does" Binding="{Binding Title}" Width="190" />
+                                                <DataGridTextColumn Header="Detail" Binding="{Binding Detail}" Width="*">
+                                                <DataGridTextColumn.ElementStyle>
+                                                    <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap" /></Style>
+                                                </DataGridTextColumn.ElementStyle>
+                                            </DataGridTextColumn>
+                                                <DataGridTextColumn Header="ms" Binding="{Binding Ms}" Width="50" />
+                                            </DataGrid.Columns>
+                                        </DataGrid>
+                                    </DockPanel>
+                                </Grid>
+                            </TabItem>
+
+                            <!-- soak -->
+                            <TabItem Header="Soak">
+                                <DockPanel>
+                                    <GroupBox DockPanel.Dock="Top" Header="Soak test (read-only)" Padding="4" IsEnabled="{Binding IsRunning, Converter={x:Static vm:InvertBool.Instance}}">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+                                            <WrapPanel Grid.ColumnSpan="4">
+                                                <Label Content="Duration" />
+                                                <TextBox Text="{Binding SoakDuration, UpdateSourceTrigger=PropertyChanged}" Width="60" ToolTip="How long: 90s, 30m, 2h, 8h …" />
+                                                <Label Content="Interval" />
+                                                <TextBox Text="{Binding SoakInterval, UpdateSourceTrigger=PropertyChanged}" Width="60" ToolTip="Pause between rounds; one round reads every point once." />
+                                                <Label Content="Pass at %" />
+                                                <TextBox Text="{Binding SoakMinSuccess, UpdateSourceTrigger=PropertyChanged}" Width="45" ToolTip="Success rate the run must reach to pass." />
+                                                <Button Content="Start soak" Command="{Binding StartSoakCommand}" FontWeight="SemiBold" Margin="12,3,3,3" />
+                                            </WrapPanel>
+                                            <Label Grid.Row="1" Content="Points" VerticalAlignment="Top" />
+                                            <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding SoakPoints, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" VerticalContentAlignment="Top" Height="54" FontFamily="Consolas" VerticalScrollBarVisibility="Auto"
+                                                     ToolTip="One per line: av:1, or &quot;av:1 status-flags&quot;. Empty: Present_Value of up to 10 objects from Object_List." />
+                                            <Label Grid.Row="1" Grid.Column="2" Content="COV on" VerticalAlignment="Top" />
+                                            <TextBox Grid.Row="1" Grid.Column="3" Text="{Binding SoakCov, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" VerticalContentAlignment="Top" Height="54" FontFamily="Consolas" VerticalScrollBarVisibility="Auto"
+                                                     ToolTip="Objects to hold a COV subscription on during the run (renewed; cancelled at the end), e.g. av:1." />
+                                        </Grid>
+                                    </GroupBox>
+                                    <ProgressBar DockPanel.Dock="Top" Value="{Binding SoakProgress, Mode=OneWay}" Maximum="100" Height="8" Margin="3" />
+                                    <DockPanel DockPanel.Dock="Top" Margin="3">
+                                        <Button DockPanel.Dock="Right" Content="Save report…" Command="{Binding SaveSoakReportCommand}" ToolTip="Verdict, totals, latency, errors and the per-minute table, as PDF or HTML." />
+                                        <Button DockPanel.Dock="Right" Content="Save CSV…" Command="{Binding SaveSoakCsvCommand}" ToolTip="The per-minute table." />
+                                        <TextBlock Text="{Binding SoakSummary}" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    </DockPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="220" />
+                                        </Grid.ColumnDefinitions>
+                                        <DataGrid ItemsSource="{Binding SoakMinutes}" IsReadOnly="True" AutoGenerateColumns="False">
+                                            <DataGrid.Columns>
+                                                <DataGridTextColumn Header="Minute" Binding="{Binding Minute}" Width="55" />
+                                                <DataGridTextColumn Header="Requests" Binding="{Binding Requests}" Width="65" />
+                                                <DataGridTextColumn Header="OK" Binding="{Binding Ok}" Width="55" />
+                                                <DataGridTextColumn Header="Errors" Binding="{Binding Errors}" Width="55" />
+                                                <DataGridTextColumn Header="Rejects" Binding="{Binding Rejects}" Width="55" />
+                                                <DataGridTextColumn Header="Aborts" Binding="{Binding Aborts}" Width="55" />
+                                                <DataGridTextColumn Header="No answer" Binding="{Binding Timeouts}" Width="70" />
+                                                <DataGridTextColumn Header="p50 ms" Binding="{Binding P50Ms, StringFormat=0.0}" Width="60" />
+                                                <DataGridTextColumn Header="p95 ms" Binding="{Binding P95Ms, StringFormat=0.0}" Width="60" />
+                                                <DataGridTextColumn Header="p99 ms" Binding="{Binding P99Ms, StringFormat=0.0}" Width="60" />
+                                                <DataGridTextColumn Header="max ms" Binding="{Binding MaxMs, StringFormat=0.0}" Width="60" />
+                                                <DataGridTextColumn Header="COV" Binding="{Binding CovNotifications}" Width="45" />
+                                                <DataGridTextColumn Header="Token ms" Binding="{Binding TokenLoopMs, StringFormat=0.0}" Width="*" MinWidth="65" />
+                                            </DataGrid.Columns>
+                                        </DataGrid>
+                                        <GroupBox Grid.Column="1" Header="Errors by kind">
+                                            <ListBox ItemsSource="{Binding SoakErrors}" BorderThickness="0" FontFamily="Consolas" />
+                                        </GroupBox>
+                                    </Grid>
+                                </DockPanel>
+                            </TabItem>
+                        </TabControl>
+                    </DockPanel>
+                </TabItem>
+                <!-- 10: Tools -->
+                <TabItem Header="Tools" DataContext="{Binding Tools}">
+                    <TabControl Margin="3">
+                        <TabItem Header="Calculators">
+                            <DockPanel Margin="4">
+                                <StackPanel DockPanel.Dock="Top">
+                                    <DockPanel>
+                                        <TextBlock Text="Calculator" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                        <Button DockPanel.Dock="Right" Content="Open in decoder" Command="{Binding OpenInDecoderCommand}"
+                                                Visibility="{Binding CanOpenInDecoder, Converter={StaticResource BoolToVisibility}}" />
+                                        <Button DockPanel.Dock="Right" Content="Example" Command="{Binding ExampleCommand}" />
+                                        <ComboBox ItemsSource="{Binding Calculators}" SelectedItem="{Binding Calculator}" AutomationProperties.Name="Calculator" Width="260" HorizontalAlignment="Left" />
+                                    </DockPanel>
+                                    <TextBlock Style="{StaticResource Hint}" Text="{Binding Calculator.Help}" TextWrapping="Wrap" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,2" Visibility="{Binding IsTagEncoder, Converter={StaticResource BoolToVisibility}}">
+                                        <TextBlock Text="Type" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                        <ComboBox ItemsSource="{Binding TagTypes}" SelectedItem="{Binding TagType}" Width="110" />
+                                        <TextBlock Text="Context tag (empty = application tag)" VerticalAlignment="Center" Margin="12,0,6,0" />
+                                        <TextBox Text="{Binding ContextTag, UpdateSourceTrigger=PropertyChanged}" Width="50" />
+                                    </StackPanel>
+                                    <TextBox Text="{Binding CalcInput, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Calculator input" Height="54" TextWrapping="Wrap" AcceptsReturn="False"
+                                             FontFamily="Consolas" VerticalContentAlignment="Top" Margin="0,2" />
+                                </StackPanel>
+                                <TextBox Text="{Binding CalcOutput, Mode=OneWay}" AutomationProperties.Name="Calculator result" IsReadOnly="True" FontFamily="Consolas" TextWrapping="Wrap"
+                                         VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" Background="{StaticResource PanelBrush}">
+                                    <TextBox.Style>
+                                        <Style TargetType="TextBox">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding CalcOk}" Value="False">
+                                                    <Setter Property="Foreground" Value="{StaticResource ErrorBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBox.Style>
+                                </TextBox>
+                            </DockPanel>
+                        </TabItem>
+                        <TabItem Header="MS/TP timing">
+                            <DockPanel Margin="4">
+                                <WrapPanel DockPanel.Dock="Top">
+                                    <WrapPanel.Resources>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="VerticalAlignment" Value="Center" />
+                                            <Setter Property="Margin" Value="8,0,4,0" />
+                                        </Style>
+                                    </WrapPanel.Resources>
+                                    <TextBlock Text="Baud" Margin="0,0,4,0" />
+                                    <ComboBox ItemsSource="{Binding BaudRates}" Text="{Binding BaudText, UpdateSourceTrigger=PropertyChanged}" IsEditable="True" Width="80" />
+                                    <TextBlock Text="Masters" />
+                                    <TextBox Text="{Binding MastersText, UpdateSourceTrigger=PropertyChanged}" Width="45" />
+                                    <TextBlock Text="Max_Master" />
+                                    <TextBox Text="{Binding MaxMasterText, UpdateSourceTrigger=PropertyChanged}" Width="45" />
+                                    <TextBlock Text="Gap ms" ToolTip="How long a station typically takes to send after a frame. Real controllers: 1–5 ms; never less than 40 bit times." />
+                                    <TextBox Text="{Binding GapText, UpdateSourceTrigger=PropertyChanged}" Width="45" />
+                                    <TextBlock Text="Data frames per loop" />
+                                    <TextBox Text="{Binding DataFramesText, UpdateSourceTrigger=PropertyChanged}" Width="45" />
+                                    <TextBlock Text="Data length" ToolTip="Average NPDU length in octets, at most 501." />
+                                    <TextBox Text="{Binding DataLengthText, UpdateSourceTrigger=PropertyChanged}" Width="45" />
+                                    <TextBlock Text="Npoll" />
+                                    <TextBox Text="{Binding NpollText, UpdateSourceTrigger=PropertyChanged}" Width="45" />
+                                </WrapPanel>
+                                <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}" TextWrapping="Wrap"
+                                           Text="An estimate from the frame sizes and the gaps between frames. Compare it with the token loop the MS/TP analyzer measures: a much longer measured loop points to slow stations or retries." />
+                                <TextBox Text="{Binding TimingOutput, Mode=OneWay}" IsReadOnly="True" FontFamily="Consolas" Margin="0,3,0,0"
+                                         VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Background="{StaticResource PanelBrush}">
+                                    <TextBox.Style>
+                                        <Style TargetType="TextBox">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding TimingOk}" Value="False">
+                                                    <Setter Property="Foreground" Value="{StaticResource ErrorBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBox.Style>
+                                </TextBox>
+                            </DockPanel>
+                        </TabItem>
+                        <TabItem Header="Wiring checklist">
+                            <DockPanel Margin="4">
+                                <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}" TextWrapping="Wrap"
+                                           Text="MS/TP wiring from TIA-485 and ASHRAE 135 §9.2. Go through it before blaming a device: most MS/TP trouble is wiring." />
+                                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                    <ItemsControl ItemsSource="{Binding Wiring}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border BorderBrush="#E5E7EB" BorderThickness="0,0,0,1" Padding="2,5">
+                                                    <StackPanel>
+                                                        <DockPanel>
+                                                            <TextBlock DockPanel.Dock="Right" Text="{Binding Reference}" Foreground="{StaticResource SubtleBrush}" />
+                                                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" />
+                                                        </DockPanel>
+                                                        <TextBlock Text="{Binding Detail}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                                        <TextBlock TextWrapping="Wrap" Margin="0,2,0,0">
+                                                            <Run Text="Check: " FontWeight="SemiBold" /><Run Text="{Binding HowToCheck, Mode=OneWay}" />
+                                                        </TextBlock>
+                                                    </StackPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                            </DockPanel>
+                        </TabItem>
+                        <TabItem Header="Symptoms">
+                            <DockPanel Margin="4">
+                                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+                                    <TextBlock Text="Area" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                    <ComboBox ItemsSource="{Binding Areas}" SelectedItem="{Binding Area}" Width="110" />
+                                    <TextBlock Style="{StaticResource Hint}" Text="Symptom → likely causes → the feature of this tool that confirms it." VerticalAlignment="Center" Margin="10,0,0,0" />
+                                </StackPanel>
+                                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,3,0,0">
+                                    <ItemsControl ItemsSource="{Binding Symptoms}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border BorderBrush="#E5E7EB" BorderThickness="0,0,0,1" Padding="2,5">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Grid.RowDefinitions>
+                                                            <RowDefinition Height="Auto" />
+                                                            <RowDefinition Height="Auto" />
+                                                            <RowDefinition Height="Auto" />
+                                                        </Grid.RowDefinitions>
+                                                        <TextBlock Grid.ColumnSpan="2" TextWrapping="Wrap">
+                                                            <Run Text="{Binding Area, Mode=OneWay, StringFormat=[{0}]}" Foreground="{StaticResource SubtleBrush}" />
+                                                            <Run Text="{Binding Symptom, Mode=OneWay}" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" />
+                                                        </TextBlock>
+                                                        <TextBlock Grid.Row="1" Text="Likely causes" FontWeight="SemiBold" Margin="0,3,0,0" />
+                                                        <TextBlock Grid.Row="1" Grid.Column="1" Text="Confirm with" FontWeight="SemiBold" Margin="8,3,0,0" />
+                                                        <TextBlock Grid.Row="2" Text="{Binding Causes}" TextWrapping="Wrap" />
+                                                        <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding Confirm}" TextWrapping="Wrap" Margin="8,0,0,0" />
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                            </DockPanel>
+                        </TabItem>
+                    </TabControl>
+                </TabItem>
+                <!-- 11: Files (File objects, file transfer, backup / restore) on the device selected in the network map -->
+                <TabItem Header="Files" DataContext="{Binding Files}">
+                    <DockPanel>
+                        <Border DockPanel.Dock="Top" Background="White" BorderBrush="#D1D5DB" BorderThickness="1" Margin="3" Padding="6,4">
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="Stop" Command="{Binding StopCommand}" FontWeight="SemiBold" ToolTip="Stop the transfer. A backup still sends end-backup; a restore that stops part-way is aborted so the device puts its files back." />
+                                <TextBlock Text="{Binding DeviceText}" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            </DockPanel>
+                        </Border>
+                        <GroupBox DockPanel.Dock="Top" Header="Files and backup ([135 §14] AtomicReadFile / AtomicWriteFile, §19.1 backup and restore)" Padding="4" Margin="3,0">
+                            <StackPanel>
+                                <WrapPanel>
+                                    <Button Content="List files" Command="{Binding ListFilesCommand}" ToolTip="Read Object_List and Configuration_Files and describe each File object." />
+                                    <Button Content="Read file…" Command="{Binding ReadFileCommand}" ToolTip="Read the selected file in chunks that fit the device's Max_APDU and save it on this PC. Reads only." />
+                                    <Button Content="Write file…" Command="{Binding WriteFileCommand}" ToolTip="Replace the selected file's contents with a file from this PC. Changes the device; always asks first." />
+                                    <Separator Margin="6,2" />
+                                    <Button Content="Backup…" Command="{Binding BackupCommand}" ToolTip="ReinitializeDevice start-backup, read every file in Configuration_Files, end-backup, and save them in one file. The device may pause its normal work meanwhile." />
+                                    <Button Content="Restore…" Command="{Binding RestoreCommand}" ToolTip="ReinitializeDevice start-restore, write each file from a backup, end-restore (abort-restore if a write fails). Changes the device; always asks first." />
+                                    <Label Content="Password" />
+                                    <PasswordBox x:Name="FilesPassword" Width="100" Margin="3" Padding="2" AutomationProperties.Name="Reinitialize password" ToolTip="The device's ReinitializeDevice password, if it has one. Used for this run only; kept in memory, never saved (not in the backup file either)." />
+                                </WrapPanel>
+                                <TextBlock Text="{Binding ProgressText}" Margin="3,2" FontFamily="Consolas" />
+                                <TextBlock Text="{Binding Status}" Margin="3,2" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </GroupBox>
+                        <Grid Margin="3">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="3*" />
+                                <ColumnDefinition Width="5" />
+                                <ColumnDefinition Width="2*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="2*" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <DataGrid ItemsSource="{Binding Files}" SelectedItem="{Binding SelectedFile}" AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column" AutomationProperties.Name="Device files">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Object" Binding="{Binding Object}" />
+                                    <DataGridTextColumn Header="Name" Binding="{Binding Name}" />
+                                    <DataGridTextColumn Header="Access" Binding="{Binding Access}" />
+                                    <DataGridTextColumn Header="Size" Binding="{Binding Size}" />
+                                    <DataGridTextColumn Header="File__Type" Binding="{Binding FileType}" />
+                                    <DataGridTextColumn Header="Flags" Binding="{Binding Flags}" Width="*" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                            <GridSplitter Grid.Column="1" Grid.RowSpan="2" Width="5" HorizontalAlignment="Stretch" />
+                            <GroupBox Grid.Column="2" Grid.RowSpan="2" Header="Contents (first 4 kB of the last file read or written)">
+                                <TextBox Text="{Binding Preview, Mode=OneWay}" IsReadOnly="True" VerticalContentAlignment="Top" FontFamily="Consolas" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" TextWrapping="NoWrap" AutomationProperties.Name="File contents" />
+                            </GroupBox>
+                            <GroupBox Grid.Row="1" Header="Backup / restore steps">
+                                <ListBox ItemsSource="{Binding Steps}" BorderThickness="0" FontFamily="Consolas" AutomationProperties.Name="Backup steps" />
+                            </GroupBox>
+                        </Grid>
+                    </DockPanel>
+                </TabItem>
+                <!-- 12: Alarms (active and unacknowledged events, acknowledging, event notifications) on the device selected in the network map -->
+                <TabItem Header="Alarms" DataContext="{Binding Alarms}">
+                    <DockPanel>
+                        <Border DockPanel.Dock="Top" Background="White" BorderBrush="#D1D5DB" BorderThickness="1" Margin="3" Padding="6,4">
+                            <TextBlock Text="{Binding DeviceText}" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        </Border>
+                        <GroupBox DockPanel.Dock="Top" Header="Events ([135 §13.12] GetEventInformation, §13.10 GetAlarmSummary, §13.5 AcknowledgeAlarm)" Padding="4" Margin="3,0">
+                            <StackPanel>
+                                <WrapPanel>
+                                    <Button Content="Refresh" Command="{Binding RefreshCommand}" ToolTip="Read the objects with an active or unacknowledged event (GetEventInformation, all pages; GetAlarmSummary if the device rejects that) and the Notification Classes. Reads only." />
+                                    <Separator Margin="6,2" />
+                                    <Button Content="Acknowledge…" Command="{Binding AcknowledgeCommand}" ToolTip="Acknowledge the selected object's unacknowledged transition (to-offnormal first) with the time stamp the device reported. Changes the device's acknowledgement state; always asks first." />
+                                    <Label Content="as" />
+                                    <TextBox Text="{Binding AckSource, UpdateSourceTrigger=PropertyChanged}" Width="120" AutomationProperties.Name="Acknowledgment source" ToolTip="Acknowledgment_Source: who acknowledges (default: your Windows user name)." />
+                                </WrapPanel>
+                                <WrapPanel>
+                                    <Label Content="Notification class" />
+                                    <ComboBox ItemsSource="{Binding NotificationClasses}" SelectedItem="{Binding SelectedClass}" Width="170" Margin="3" AutomationProperties.Name="Notification class" ToolTip="The Notification Class whose Recipient_List this PC joins while listening (Refresh fills the list). Empty: listen without joining (only notifications already sent here or broadcast arrive)." />
+                                    <CheckBox Content="Confirmed" IsChecked="{Binding ConfirmedNotifications}" VerticalAlignment="Center" Margin="3" ToolTip="Ask for ConfirmedEventNotification; each one is answered with a SimpleACK." />
+                                    <Button Content="Start listening…" Command="{Binding StartListeningCommand}" ToolTip="Receive event notifications. With a notification class chosen, this PC is added to its Recipient_List (asks first) and removed again when you stop, disconnect or close the window." />
+                                    <Button Content="Stop listening" Command="{Binding StopListeningCommand}" ToolTip="Stop, and remove this PC's entry from the Recipient_List." />
+                                    <CheckBox Content="Refresh on each notification" IsChecked="{Binding RefreshOnNotification}" VerticalAlignment="Center" Margin="8,3,3,3" ToolTip="Re-read the event list when a notification arrives from the selected device." />
+                                </WrapPanel>
+                                <TextBlock Text="{Binding ListenText}" Margin="3,2" FontWeight="SemiBold" />
+                                <TextBlock Text="{Binding Status}" Margin="3,2" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </GroupBox>
+                        <Grid Margin="3">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="2*" />
+                                <RowDefinition Height="5" />
+                                <RowDefinition Height="1.5*" />
+                                <RowDefinition Height="1.5*" />
+                            </Grid.RowDefinitions>
+                            <DataGrid ItemsSource="{Binding Events}" SelectedItem="{Binding SelectedEvent}" AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column" AutomationProperties.Name="Active events">
+                                <DataGrid.RowStyle>
+                                    <Style TargetType="DataGridRow">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Unacknowledged}" Value="True">
+                                                <Setter Property="FontWeight" Value="SemiBold" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DataGrid.RowStyle>
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Object" Binding="{Binding Object}" />
+                                    <DataGridTextColumn Header="Event state" Binding="{Binding StateText}" />
+                                    <DataGridTextColumn Header="Notify type" Binding="{Binding NotifyType}" />
+                                    <DataGridTextColumn Header="Since" Binding="{Binding Since}" />
+                                    <DataGridTextColumn Header="Priority" Binding="{Binding Priority}" />
+                                    <DataGridTextColumn Header="Acknowledgement" Binding="{Binding Acked}" Width="*" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                            <GridSplitter Grid.Row="1" Height="5" HorizontalAlignment="Stretch" />
+                            <Grid Grid.Row="2">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="5" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <GroupBox Header="Recipient__List of the notification class">
+                                    <ListBox ItemsSource="{Binding Recipients}" BorderThickness="0" FontFamily="Consolas" AutomationProperties.Name="Recipients" />
+                                </GroupBox>
+                                <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Stretch" />
+                                <GroupBox Grid.Column="2" Header="Enrolled objects, any state ([135 §13.11] GetEnrollmentSummary)">
+                                    <ListBox ItemsSource="{Binding Enrollments}" BorderThickness="0" FontFamily="Consolas" AutomationProperties.Name="Enrolled objects"
+                                             ToolTip="Every object that reports events, whatever its state. '→ this PC' marks objects whose notification class sends to this PC while it listens (the request's enrollment filter)." />
+                                </GroupBox>
+                            </Grid>
+                            <GroupBox Grid.Row="3" Header="Event notifications received (newest first)">
+                                <ListBox ItemsSource="{Binding Notifications}" BorderThickness="0" FontFamily="Consolas" AutomationProperties.Name="Event notifications" />
+                            </GroupBox>
+                        </Grid>
+                    </DockPanel>
+                </TabItem>
+            </TabControl>
+        </Grid>
+    </DockPanel>
+</Window>
