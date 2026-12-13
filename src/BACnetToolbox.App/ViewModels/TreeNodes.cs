@@ -23,6 +23,9 @@ public abstract partial class TreeNode : ObservableObject
 
     /// <summary>Short glyph shown before the title.</summary>
     public abstract string Glyph { get; }
+
+    /// <summary>What a screen reader or a copy of the item gives: the title, not the class name.</summary>
+    public override string ToString() => Title;
 }
 
 /// <summary>The local network, or a remote network number reached through a router.</summary>

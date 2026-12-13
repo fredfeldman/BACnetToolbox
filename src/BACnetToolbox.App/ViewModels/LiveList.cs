@@ -10,6 +10,9 @@ public sealed partial class LiveRow<T>(T value) : ObservableObject
 {
     [ObservableProperty]
     private T _value = value;
+
+    /// <summary>What a screen reader gives for the row: the row's own text, not the wrapper's class name.</summary>
+    public override string ToString() => Value?.ToString() ?? "";
 }
 
 /// <summary>

@@ -106,11 +106,13 @@
             <DockPanel Grid.Column="0" Background="White">
                 <TextBlock DockPanel.Dock="Top" Text="Network map" Style="{StaticResource PanelTitle}" />
                 <TextBlock DockPanel.Dock="Top" Text="Connect, then Discover. Select a device to read its objects." Style="{StaticResource Hint}" />
-                <TreeView x:Name="NetworkTree" ItemsSource="{Binding Networks}" SelectedItemChanged="OnTreeSelectionChanged" BorderThickness="0">
+                <TreeView x:Name="NetworkTree" ItemsSource="{Binding Networks}" AutomationProperties.Name="Network map" SelectedItemChanged="OnTreeSelectionChanged" BorderThickness="0">
                     <TreeView.ItemContainerStyle>
                         <Style TargetType="TreeViewItem">
                             <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
                             <Setter Property="ToolTip" Value="{Binding Detail}" />
+                            <Setter Property="AutomationProperties.Name" Value="{Binding Title}" />
+                            <Setter Property="AutomationProperties.HelpText" Value="{Binding Detail}" />
                         </Style>
                     </TreeView.ItemContainerStyle>
                     <TreeView.ItemTemplate>
@@ -345,10 +347,18 @@
                                 <Button Content="Decode" Command="{Binding DecodeCommand}" FontWeight="SemiBold" />
                                 <TextBlock Text="{Binding Result}" VerticalAlignment="Center" Margin="6,0" TextWrapping="Wrap" />
                             </DockPanel>
-                            <TreeView ItemsSource="{Binding Layers}" Margin="3" FontFamily="Consolas">
+                            <TreeView ItemsSource="{Binding Layers}" Margin="3" FontFamily="Consolas" AutomationProperties.Name="Decoded layers">
                                 <TreeView.ItemContainerStyle>
                                     <Style TargetType="TreeViewItem">
                                         <Setter Property="IsExpanded" Value="True" />
+                                        <Setter Property="AutomationProperties.Name">
+                                            <Setter.Value>
+                                                <MultiBinding StringFormat="{}{0}: {1}">
+                                                    <Binding Path="Layer" />
+                                                    <Binding Path="Text" />
+                                                </MultiBinding>
+                                            </Setter.Value>
+                                        </Setter>
                                     </Style>
                                 </TreeView.ItemContainerStyle>
                                 <TreeView.ItemTemplate>
