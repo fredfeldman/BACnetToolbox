@@ -16,7 +16,7 @@ app (`BACnetToolBox.exe`) and a command line (`bactb`); both are built on the sa
 - **Remote MS/TP agent:** `bactb-agent` runs on a Raspberry Pi with an RS-485 HAT and streams the bus to the
   toolbox over TLS; see [deploy/agent/README.md](deploy/agent/README.md).
 
-Version 0.9.0. Every feature is covered by automated tests against the built-in simulators; checks against more
+Version 0.10.0. Every feature is covered by automated tests against the built-in simulators; checks against more
 real third-party devices, trunks and a real BACnet/SC device are still to come.
 
 ## Safe on a live site
