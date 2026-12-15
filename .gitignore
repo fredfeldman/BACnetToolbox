@@ -8,3 +8,4 @@ TestResults/
 out/
 *.log
 PLAN.md
+__pycache__/

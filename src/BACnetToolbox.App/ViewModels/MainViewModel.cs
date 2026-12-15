@@ -8,6 +8,9 @@ using System.Windows;
 using BACnetToolbox.Datalink.Bip;
 using BACnetToolbox.Engine.Application;
 using BACnetToolbox.Engine.Explorer;
+using BACnetToolbox.Hosting;
+using BACnetToolbox.Transport.Agent;
+using BACnetToolbox.Transport.Mstp;
 using BACnetToolbox.Engine.Network;
 using BACnetToolbox.Protocol;
 using BACnetToolbox.Transport;
@@ -52,7 +55,16 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         Files = new FilesViewModel(this);
         Alarms = new AlarmsViewModel(this);
         Tools = new ToolsViewModel(this);
+        Session.Log += Write;
+        Session.DeviceHeard += OnIAm;
+        Session.CovUpdated += Cov.OnUpdate;
+        Session.ConnectionLost += ConnectionLost;
+        Session.RouterHeard += r => Application.Current?.Dispatcher.BeginInvoke(() => AddRouter(r));
+        Api = new ApiViewModel(this);
     }
+
+    /// <summary>The connection and what hangs off it, shared with the integration API.</summary>
+    public ToolboxSession Session { get; } = new();
 
     public ObservableCollection<InterfaceChoice> Interfaces { get; }
 
@@ -96,13 +108,13 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     public const string ScLink = "BACnet/SC";
 
-    public BacnetClient? Client { get; private set; }
+    public BacnetClient? Client => Session.Client;
 
-    public DeviceExplorer? Explorer { get; private set; }
+    public DeviceExplorer? Explorer => Session.Explorer;
 
-    public CovMonitor? Monitor { get; private set; }
+    public CovMonitor? Monitor => Session.Monitor;
 
-    public SchedulesAndTrends? SchedulesAndTrends { get; private set; }
+    public SchedulesAndTrends? SchedulesAndTrends => Session.Schedules;
 
     /// <summary>The message for an action that needs a connection (Disconnect, or a project opened without connecting).</summary>
     public const string NotConnected = "Not connected: press Connect first (an opened project only shows the devices last found).";
@@ -247,14 +259,13 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     {
         if (IsMstp)
         {
-            BacnetAddress.SixOctetMacsAreVmacs = false;
-            if (await OpenMstpAsync() is not { } mstp)
+            if (await OpenMstpAsync() is not var (mstp, agent))
             {
                 Write("Not connected: the MS/TP join was not confirmed.");
                 return;
             }
 
-            Start(mstp);
+            Start(mstp, agent);
             Write($"Connected: {mstp.Name}");
             return;
         }
@@ -263,13 +274,11 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         {
             SelectedTab = 5;
             var sc = await Sc.OpenAsync();
-            BacnetAddress.SixOctetMacsAreVmacs = true;
             Start(sc);
             Write($"Connected: {sc.Name}");
             return;
         }
 
-        BacnetAddress.SixOctetMacsAreVmacs = false;
         if (!int.TryParse(Port, NumberStyles.None, CultureInfo.InvariantCulture, out var port) || port > 65535)
         {
             throw new FormatException($"'{Port}' is not a UDP port.");
@@ -281,23 +290,20 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             bbmd = BipAddress.Parse(Bbmd.Trim()).ToEndPoint();
         }
 
-        // "All interfaces" only works when there is one network to broadcast on (or a BBMD takes the broadcasts):
-        // with several, Who-Is would go to whichever has a gateway, usually the office network.
-        var local = SelectedInterface.Address.Equals(IPAddress.Any) && bbmd is null
-            ? LocalNetworks.Default("under Interface (the network the controllers are on)")
-            : SelectedInterface.Address;
-        var bip = await BipPort.OpenAsync(new BipPortOptions { LocalAddress = local, Port = port, ReuseAddress = true, ForeignDeviceBbmd = bbmd });
+        var local = DatalinkFactory.ResolveLocal(SelectedInterface.Address, bbmd is not null, "under Interface (the network the controllers are on)");
+        var bip = await DatalinkFactory.OpenBipAsync(new BipPortOptions { LocalAddress = local, Port = port, ReuseAddress = true, ForeignDeviceBbmd = bbmd }, Write);
         Start(bip);
-        Write($"Connected: {bip.Name}, broadcasts to {(bip.IsForeignDevice ? "the BBMD" : bip.BroadcastEndPoint.ToString())}");
+        Write($"Connected: {bip.Name}");
     });
 
-    private void Start(IDatalinkPort port)
+    /// <param name="askAboutMap">False for an API client's connect: no dialog; the map keeps its devices.</param>
+    private void Start(IDatalinkPort port, AgentConnection? agent = null, bool askAboutMap = true)
     {
         // Devices found over another kind of link (B/IP, MS/TP, SC) have addresses that mean nothing on this one.
         var title = ThisNetworkTitle(port);
         if (Networks.OfType<NetworkNode>().FirstOrDefault(n => n.Network is null) is { } local && local.Title != title)
         {
-            if (_devices.Count > 0 && Ask($"The network map shows {_devices.Count} device(s) found over {local.Title[(local.Title.IndexOf('(') + 1)..^1]}. "
+            if (askAboutMap && _devices.Count > 0 && Ask($"The network map shows {_devices.Count} device(s) found over {local.Title[(local.Title.IndexOf('(') + 1)..^1]}. "
                 + $"You are now connecting over {LinkName(port)}.\n\nClear the map, so the two do not mix? (The watch list and settings stay.)"))
             {
                 ApplySite(new BACnetToolbox.Project.Model.SiteSnapshot());
@@ -310,13 +316,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
 
         // MS/TP is slower, and a low-impact node first waits to be polled into the ring.
-        Client = new BacnetClient(new NetworkLayer(port), new ClientOptions { ApduTimeout = TimeSpan.FromSeconds(IsMstp ? 6 : 3), Retries = 2 });
-        Client.IAmReceived += OnIAm;
-        Explorer = new DeviceExplorer(Client);
-        Monitor = new CovMonitor(Client);
-        Monitor.Updated += Cov.OnUpdate;
-        Monitor.RenewalFailed += w => Write($"COV renewal for {w.Object} failed: {w.Error}");
-        SchedulesAndTrends = new SchedulesAndTrends(Client);
+        Session.Attach(port, new ClientOptions { ApduTimeout = TimeSpan.FromSeconds(IsMstp ? 6 : 3), Retries = 2 }, agent);
+        MstpNode = port as MstpPort;
         IsConnected = true;
     }
 
@@ -328,7 +329,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     /// </summary>
     private void ConnectionLost(IDatalinkPort port, string why) => Application.Current?.Dispatcher.BeginInvoke(async () =>
     {
-        if (!IsConnected || !ReferenceEquals(Client?.Network.Port, port))
+        if (!IsConnected || !ReferenceEquals(Session.Port, port))
         {
             return;
         }
@@ -341,46 +342,34 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand(CanExecute = nameof(CanDisconnect))]
     private async Task DisconnectAsync()
     {
-        if (Monitor is not null)
+        // The session cancels the COV subscriptions; the Recipient_List is left before the client goes.
+        // Whatever fails on the way, the window ends up disconnected, as the session does.
+        try
         {
-            // Cancel the subscriptions rather than leave devices sending to us until their lifetimes run out.
-            if (Monitor.Watches.Count > 0)
+            await Session.DisconnectAsync(async () =>
             {
-                using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                var (cancelled, failed) = await Monitor.UnsubscribeAllAsync(limit.Token);
-                Write($"COV subscriptions cancelled: {cancelled}{(failed > 0 ? $", {failed} not answered (they end with their lifetime)" : "")}.");
-            }
-
-            await Monitor.DisposeAsync();
+                Cov.Clear();
+                await Alarms.StopAsync();
+            });
         }
-
-        Cov.Clear();
-
-        // Leave the Recipient_List before the client goes.
-        await Alarms.StopAsync();
-        if (Client is not null)
+        finally
         {
-            Client.IAmReceived -= OnIAm;
-            await Client.DisposeAsync();
+            Cov.Clear();
+            Sc.Detach();
+            MstpNode = null;
+            CurrentDevice = null;
+            Testing.DeviceChanged(null);
+            Files.DeviceChanged(null);
+            Alarms.DeviceChanged(null);
+            IsConnected = false;
+
+            // What the panels show came over this connection: clear them, so nothing from it is written back later.
+            // The network map stays (it is the project's site); Discover after reconnecting updates it.
+            Properties.Reset();
+            Schedule.Reset();
+            Trend.Reset();
         }
 
-        Sc.Detach();
-        MstpNode = null;
-        Monitor = null;
-        Client = null;
-        Explorer = null;
-        CurrentDevice = null;
-        Testing.DeviceChanged(null);
-        Files.DeviceChanged(null);
-        Alarms.DeviceChanged(null);
-        SchedulesAndTrends = null;
-        IsConnected = false;
-
-        // What the panels show came over this connection: clear them, so nothing from it is written back later.
-        // The network map stays (it is the project's site); Discover after reconnecting updates it.
-        Properties.Reset();
-        Schedule.Reset();
-        Trend.Reset();
         Status = "Disconnected.";
         Write("Disconnected.");
     }
@@ -388,7 +377,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand(CanExecute = nameof(CanDisconnect))]
     private Task DiscoverAsync() => RunAsync("Discover", async () =>
     {
-        var client = Client!;
         uint? low = ParseInstance(WhoIsLow);
         uint? high = ParseInstance(WhoIsHigh);
         if (low is null != high is null)
@@ -397,15 +385,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
 
         var seconds = double.TryParse(DiscoverSeconds, NumberStyles.Float, CultureInfo.InvariantCulture, out var s) && s > 0 ? s : 3;
-        var listen = TimeSpan.FromSeconds(seconds);
-        var routers = NetworkDiscovery.FindRoutersAsync(client.Network, listen);
-        var devices = await client.WhoIsAsync(low, high, listen);
-        foreach (var r in await routers)
-        {
-            AddRouter(r);
-        }
-
-        Write($"Who-Is: {devices.Count} device(s) answered.");
+        // Devices and routers reach the map through the session's events (also for discoveries by API clients).
+        var found = await Session.DiscoverAsync(low, high, TimeSpan.FromSeconds(seconds));
+        Write($"Who-Is: {found.Devices.Count} device(s) answered.");
         if (MstpNodeState() is { } state)
         {
             Write(state);
@@ -464,7 +446,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             return existing;
         }
 
-        var node = new NetworkNode(network, network is { } n ? $"Network {n}" : ThisNetworkTitle(Client?.Network.Port));
+        var node = new NetworkNode(network, network is { } n ? $"Network {n}" : ThisNetworkTitle(Session.Port));
         var index = network is null ? 0 : Networks.OfType<NetworkNode>().TakeWhile(x => x.Network is null || x.Network < network).Count();
         Networks.Insert(index, node);
         return node;
@@ -591,6 +573,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        await Api.StopServerAsync();
         await Simulator.ShutdownAsync();
         await Analyzer.ShutdownAsync();
         Analyzer.Dispose();

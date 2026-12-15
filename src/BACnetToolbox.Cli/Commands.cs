@@ -1,4 +1,4 @@
-using System.CommandLine;
+﻿using System.CommandLine;
 using System.Globalization;
 using System.Net.Sockets;
 using BACnetToolbox.Datalink.Bip;
@@ -32,7 +32,8 @@ internal static class Commands
         var root = new RootCommand(
             "BACnet Tool Box command line: a BACnet client over B/IP, B/IPv6, MS/TP and BACnet/SC (discover, read, write, files, "
             + "backup, COV, alarms), device simulators and emulation, compliance tests, test sequences and soak runs, inventories, "
-            + "BBMD audits, and passive B/IP and MS/TP capture analysis, plus a frame decoder, calculators and a wiring guide. "
+            + "BBMD audits, and passive B/IP and MS/TP capture analysis, plus a frame decoder, calculators, a wiring guide and an "
+            + "integration API for scripts and other software (serve) and AI assistants (mcp). "
             + "Nothing is written to a device without an explicit option. Exit codes: 0 ok, 1 device error or a failed check, "
             + "2 no response, 3 usage, file or network problem, 4 a bug in bactb, 130 cancelled (Ctrl+C).");
         foreach (var ip in new[] { Discover(), Read(), Write() })
@@ -66,6 +67,8 @@ internal static class Commands
             root.Add(c);
         }
 
+        root.Add(ServeCommand.Build());
+        root.Add(McpCommand.Build());
         root.Add(CovCommand.Build());
         root.Add(CovCommand.BuildMultiple());
         root.Add(AlarmCommands.Build());

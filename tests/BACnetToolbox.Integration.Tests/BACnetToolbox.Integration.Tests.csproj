@@ -19,7 +19,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\BACnetToolbox.Engine\BACnetToolbox.Engine.csproj" />
+    <ProjectReference Include="..\..\src\BACnetToolbox.Hosting\BACnetToolbox.Hosting.csproj" />
     <ProjectReference Include="..\..\src\BACnetToolbox.Cli\BACnetToolbox.Cli.csproj" />
     <ProjectReference Include="..\..\src\BACnetToolbox.Agent\BACnetToolbox.Agent.csproj" />
   </ItemGroup>

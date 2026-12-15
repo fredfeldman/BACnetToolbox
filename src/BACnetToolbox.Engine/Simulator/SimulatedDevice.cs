@@ -52,6 +52,12 @@ public sealed record SimDeviceOptions
     /// <summary>Broadcast I-Am when started (and after a restart).</summary>
     public bool AnnounceOnStart { get; init; } = true;
 
+    /// <summary>
+    /// Answer Who-Is with an I-Am sent to the asker instead of a broadcast, as some devices do. Clients then find the
+    /// device where broadcasts do not arrive (containers, CI on loopback, some VPNs).
+    /// </summary>
+    public bool IAmToAsker { get; init; }
+
     public int Seed { get; init; } = Environment.TickCount;
 }
 
@@ -370,7 +376,7 @@ public sealed partial class SimulatedDevice : IAsyncDisposable
 
             case UnconfirmedService.WhoIs when ServiceCodec.Decode<WhoIs>(u.ServiceData).Value is { } whoIs
                 && (whoIs.LowLimit is null || (Id.Instance >= whoIs.LowLimit && Id.Instance <= whoIs.HighLimit)):
-                _ = SendIAmAsync(CancellationToken.None);
+                _ = SendIAmAsync(CancellationToken.None, Options.IAmToAsker ? e.Source : null);
                 break;
 
             case UnconfirmedService.WhoHas when ServiceCodec.Decode<WhoHas>(u.ServiceData).Value is { } whoHas
@@ -398,10 +404,10 @@ public sealed partial class SimulatedDevice : IAsyncDisposable
         }
     }
 
-    private Task SendIAmAsync(CancellationToken ct)
+    private Task SendIAmAsync(CancellationToken ct, BacnetAddress? to = null)
     {
         var iam = new IAm(Id, DeviceFaults.IAmMaxApdu ?? (uint)_server.Options.MaxApduAccepted, DeviceFaults.IAmSegmentation ?? Options.Segmentation, Options.VendorId);
-        return SendUnconfirmedAsync(BacnetAddress.GlobalBroadcast, UnconfirmedService.IAm, ServiceCodec.Encode(iam), ct);
+        return SendUnconfirmedAsync(to ?? BacnetAddress.GlobalBroadcast, UnconfirmedService.IAm, ServiceCodec.Encode(iam), ct);
     }
 
     /// <summary>

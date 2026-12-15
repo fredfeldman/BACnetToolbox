@@ -34,13 +34,17 @@ internal static class SimCommand
         var maxApdu = new Option<int?>("--max-apdu") { Description = "Max APDU the device accepts (default 1476, 480 on MS/TP)." };
         var segmentation = new Option<string?>("--segmentation") { Description = "Segmentation support: segmented-both (default), segmented-transmit, segmented-receive, no-segmentation." };
         var password = new Option<string?>("--password") { Description = "Stand-in password for DeviceCommunicationControl and ReinitializeDevice (never a real device's)." };
+        var iamToAsker = new Option<bool>("--iam-to-asker")
+        {
+            Description = "Answer Who-Is with an I-Am sent to the asker instead of a broadcast (as some devices do), so clients find it where broadcasts do not arrive: containers, CI on loopback.",
+        };
         var duration = Durations.Until();
         var quiet = new Option<bool>("--quiet", "-q") { Description = "Do not log each fault, COV subscription and restart." };
         var project = new Option<string?>("--project", "--site") { Description = "Run a whole emulated site from its site.json (routers, networks, device profiles), headless." };
 
         var cmd = new Command("sim", "Run a simulated BACnet device (B/IP; MS/TP with --mstp, BACnet/IPv6 with --ipv6, BACnet/SC with --sc) with working priority arrays, COV, trend logs and fault injection. It answers on the network: do not run it on a live site without permission.")
         {
-            instance, name, objects, profile, save, fault, mstpFault, ipFault, iamMaxApdu, iamSegmentation, maxApdu, segmentation, password, duration, quiet, project, EmulationCommands.AllowScripts, Connection.Slave,
+            instance, name, objects, profile, save, fault, mstpFault, ipFault, iamMaxApdu, iamSegmentation, iamToAsker, maxApdu, segmentation, password, duration, quiet, project, EmulationCommands.AllowScripts, Connection.Slave,
         };
         foreach (var o in Connection.Global)
         {
@@ -69,6 +73,7 @@ internal static class SimCommand
                 MaxApduAccepted = p.GetValue(maxApdu) ?? (onMstp ? Math.Min(device.MaxApduAccepted, 480) : device.MaxApduAccepted),
                 Segmentation = p.GetValue(segmentation) is { } seg ? BacnetParse.ParseEnum<Segmentation>(seg) : device.Segmentation,
                 Password = p.GetValue(password) ?? device.Password,
+                IAmToAsker = p.GetValue(iamToAsker) || device.IAmToAsker,
             };
             spec = spec with
             {

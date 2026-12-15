@@ -1,0 +1,203 @@
+# Integration API guide
+
+The integration API lets scripts, CI, other software and AI assistants drive a BACnet Tool Box connection:
+connect, discover, read, write, subscribe to COV, decode frames and follow events. It is HTTP + JSON under
+`/api/v1`, described by an OpenAPI 3.1 document at `/api/v1/openapi.json`, with the same operations offered to
+assistants as MCP tools.
+
+- [Starting it](#starting-it)
+- [Safety](#safety)
+- [Requests and answers](#requests-and-answers)
+- [Endpoints](#endpoints)
+- [Events](#events)
+- [AI assistants (MCP)](#ai-assistants-mcp)
+- [Python and CI](#python-and-ci)
+- [Troubleshooting](#troubleshooting)
+
+## Starting it
+
+| Where | How | Connection |
+|-------|-----|------------|
+| The app | API tab → Start API | The window's: what a script connects and discovers shows in the network map, and the tab lists the clients |
+| Headless | `bactb serve` | Its own; `--connect` with the usual datalink options, or a client connects over B/IP with `POST /connection` |
+| An assistant | `bactb mcp` | Its own, over stdio (no network port) |
+
+```powershell
+bactb serve --connect -i 127.0.0.1                     # read only
+bactb serve --connect -i 192.168.1.20 --allow-writes   # writes, relinquish and COV, with an audit file
+```
+
+`bactb serve` prints the address and a token that is new each start (or uses `BACTB_API_TOKEN`). In the app,
+**Copy token** and **Copy address** are on the API tab.
+
+## Safety
+
+The API follows the same rules as the window and the CLI.
+
+- **Off by default.** Nothing listens until you start it. The app's status bar shows it is on, at which level, and
+  how many clients there are.
+- **This PC only** unless you say otherwise. It listens on 127.0.0.1. Any other address (`--listen`, or an interface
+  on the API tab) is served only over TLS. The certificate is yours (`--api-cert`) or made in memory for the run, and
+  its fingerprint is printed for clients to pin.
+- **A token on every request** (`Authorization: Bearer <token>`). It lives in memory only and is never written to a
+  file or a log.
+- **Levels**, chosen by whoever starts it. A client can never raise them.
+
+  | Level | Allows | Start with |
+  |-------|--------|------------|
+  | read (default) | status, networks, connect over B/IP, discover, read, decode, events | — |
+  | write | also WriteProperty, relinquish, COV subscriptions | `--allow-writes`, or "Read and write" on the API tab |
+  | device control | also DeviceCommunicationControl and ReinitializeDevice; each request must carry `"confirm": true` | `--allow-device-control` |
+
+- **The person at the app decides.** In the app, every write or device-control request opens the usual confirm
+  dialog, unless you tick "Allow changes without asking (until the app closes)". If you refuse, the client gets 403.
+- **Everything is on record.** Every change a client asks for is written to the log as `API (client): action`, and to
+  an audit file of JSON lines: time, client, address, level, action and outcome (ok, refused, failed). That includes
+  the ones that were refused or failed. Passwords and the token are never written.
+- **Nothing is picked for you.** A client must name the interface. "All interfaces" is refused when the PC has
+  several networks, exactly as the window's Connect does.
+- **The bus is protected.** Only one request per device is in flight, with at most 8 in total (1 on MS/TP), so a busy
+  script cannot flood a trunk.
+
+## Requests and answers
+
+**Names a client can use:**
+- Objects: `av:1`, `analog-value,1` or `2:1`.
+- Properties: `present-value`, `pv` or `85`.
+- Escape them in URLs (`av%3A1`); most HTTP libraries do this for you.
+
+**Values come with their BACnet type:**
+
+```json
+{ "property": "present-value", "values": [ { "type": "real", "value": 21.5, "text": "21.5" } ] }
+```
+
+- To write, send a JSON number, string, true/false or null in the CLI's text form (`21.5`, `active`, `null`).
+- Add `"type"` when the value alone is ambiguous: `{ "value": 3, "type": "enumerated", "priority": 8 }`.
+
+**A BACnet error is data, not an HTTP error.** When a device answers a read with an error, the answer is 200 with
+`"error": { "class": "property", "code": "unknown-property" }`.
+
+**Errors** are `{ "status", "error", "bacnet"? }`:
+
+| Status | Meaning |
+|--------|---------|
+| 400 | Bad input |
+| 401 | No token or a wrong one |
+| 403 | Above the server's level, or refused by the person at the app |
+| 404 | Unknown device or job (discover first) |
+| 409 | Not connected, already connected, or busy |
+| 502 | The device refused |
+| 504 | No answer |
+
+**Long operations** (discover) answer 202 with a job.
+- Poll `GET /jobs/{id}` until `state` is `succeeded`, `failed` or `cancelled`, or watch `job` events.
+- `DELETE /jobs/{id}` cancels a job.
+
+## Endpoints
+
+All paths are under `/api/v1`. The OpenAPI document has the full schemas.
+
+| Method and path | What | Level |
+|-----------------|------|-------|
+| `GET /status` | Version, level, connection, devices heard | read |
+| `GET /networks` | This PC's networks, to name an interface | read |
+| `POST /connection` | Connect over B/IP: `{ "interface", "port", "bbmd" }` | read |
+| `DELETE /connection` | Disconnect (COV subscriptions are cancelled first) | read |
+| `POST /discover` | Who-Is as a job: `{ "seconds", "low", "high", "address" }` | read |
+| `GET /devices`, `GET /devices/{i}` | Devices heard; one device's main properties | read |
+| `GET /devices/{i}/objects[?names=false]` | Object list | read |
+| `GET /devices/{i}/objects/{obj}/properties[/{prop}][?index=]` | All properties, or one | read |
+| `PUT /devices/{i}/objects/{obj}/properties/{prop}` | WriteProperty: `{ "value", "type", "priority", "index" }` | write |
+| `DELETE /devices/{i}/objects/{obj}/properties/{prop}?priority=` | Relinquish | write |
+| `GET /subscriptions` | The API's own COV subscriptions | read |
+| `POST /subscriptions` | Subscribe: `{ "device", "object", "property", "increment", "lifetime", "confirmed" }` | write |
+| `DELETE /subscriptions/{id}` | Cancel one | write |
+| `POST /devices/{i}/communication-control` | `{ "state": "disable", "minutes": 5, "password", "confirm": true }` | device control |
+| `POST /devices/{i}/reinitialize` | `{ "state": "warmstart", "password", "confirm": true }` | device control |
+| `POST /decode` | Decode a frame: `{ "hex": "810a…" }` | read |
+| `GET /jobs`, `GET /jobs/{id}`, `DELETE /jobs/{id}` | Jobs | read |
+| `GET /events` | Server-Sent Events | read |
+| `POST /mcp`, `DELETE /mcp` | MCP for assistants | as the tool |
+
+## Events
+
+`GET /events` is a Server-Sent Events stream. Each event looks like this:
+
+```
+id: 42
+event: cov
+data: {"id":42,"type":"cov","timeUtc":"…","data":{"device":1234,"object":"analog-input,1","values":[…]}}
+```
+
+- **Event types:** `device` and `router` (heard), `cov` (notifications for subscriptions), `connection` (connected,
+  disconnected or lost), `job` (progress and results) and `log` (the session's log lines).
+- **Keep-alive:** a comment line every 15 s keeps proxies from closing the stream.
+- **Slow clients:** a client that falls more than 1000 events behind loses the oldest ones.
+
+## AI assistants (MCP)
+
+Assistants get the same operations as tools, with JSON schemas and hints:
+
+| Kind | Tools |
+|------|-------|
+| Read-only | `get_status`, `list_networks`, `discover`, `list_devices`, `get_device`, `list_objects`, `read_properties`, `read_property`, `decode_frame`, `get_job`, `list_subscriptions` |
+| Connection and jobs | `connect`, `disconnect`, `cancel_job` |
+| Write level | `write_property`, `relinquish`, `subscribe_cov`, `unsubscribe_cov` |
+| Device control | `device_communication_control`, `reinitialize_device` |
+
+- **Same rules as any client.** Each tool runs the matching endpoint, so levels, `confirm`, the app's dialog and the
+  audit file apply exactly as above. An assistant only sees the tools the level allows.
+- **How it appears.** Its name appears in the client list and the audit file as "name (MCP)".
+- **Asking first.** The server tells the assistant to ask you before anything that changes a device.
+
+On its own, with a connection to the loopback simulator, in Claude Desktop's `claude_desktop_config.json` or a
+similar `mcpServers` block:
+
+```json
+{ "mcpServers": { "bactb": { "command": "C:\\Tools\\bactb\\bactb.exe", "args": ["mcp", "--connect", "-i", "127.0.0.1"] } } }
+```
+
+To give an assistant the open app's connection, start the API on the app's API tab, press **Copy MCP setup** and
+paste the entry into the assistant's settings. It runs `bactb mcp --url http://127.0.0.1:47880/api/v1/` with the
+token in `BACTB_API_TOKEN`. The entry holds the token, so keep it private. A new token in the app makes it stop
+working.
+
+Assistants that speak MCP over HTTP can use `http://127.0.0.1:47880/api/v1/mcp` with the header
+`Authorization: Bearer <token>`.
+
+## Python and CI
+
+[`examples/python`](../examples/python) has a small client using the standard library only (`bactb_api.py`) and
+these scripts:
+
+| Script | Does | Needs |
+|--------|------|-------|
+| `discover_and_read.py` | Finds devices and prints their objects and present values | read |
+| `write_and_relinquish.py` | Commands a value at a priority, reads it back, relinquishes | write |
+| `watch_cov.py` | Subscribes to COV and prints notifications from the event stream | write |
+| `ci_check.py` | Device checks for CI, with JUnit XML | read (write for the command check) |
+
+They read `BACTB_API_URL` (default `http://127.0.0.1:47880/api/v1/`) and `BACTB_API_TOKEN`.
+
+[`examples/ci`](../examples/ci) runs `ci_check.py` against a simulated device and `bactb serve`, all on loopback.
+It writes `results.xml` and the API's audit file.
+
+| File | For |
+|------|-----|
+| `run-check.ps1` | Windows |
+| `run-check.sh` | Linux and macOS |
+| `github-actions.yml` | GitHub Actions; copy it to `.github/workflows/` |
+
+The simulator runs with `--iam-to-asker`, so it answers Who-Is directly. It is then found on runners and containers
+where loopback broadcasts do not arrive.
+
+## Troubleshooting
+
+- **404 "has not been heard"**: discover first. Reads and writes go to devices heard on this connection.
+- **Discover finds nothing on loopback**: some PCs do not deliver broadcasts to 127.255.255.255. Send the Who-Is to
+  the device's address (`"address": "127.0.0.1:47809"`), and start simulators with `--iam-to-asker`.
+- **HTTP to `/api/v1/mcp` hangs or the connection drops**: some security software (seen with Norton) rewrites plain
+  HTTP whose path ends in `/mcp`. Every other path is fine. Use `bactb mcp --url`, which uses the ordinary
+  endpoints, or add an exclusion for the API's port.
+- **403 at the right level**: in the app, someone refused the dialog. Look in the log and the audit file.

@@ -1,6 +1,7 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Globalization;
 using BACnetToolbox.Datalink.Mstp;
+using BACnetToolbox.Hosting;
 using BACnetToolbox.Transport;
 using BACnetToolbox.Transport.Agent;
 using BACnetToolbox.Transport.Mstp;
@@ -115,12 +116,12 @@ public sealed partial class MainViewModel
         return options;
     }
 
-    internal static bool IsPipeLine(string line) => line.StartsWith("pipe:", StringComparison.OrdinalIgnoreCase) || line.StartsWith(@"\\.\pipe\", StringComparison.OrdinalIgnoreCase);
+    internal static bool IsPipeLine(string line) => DatalinkFactory.IsPipeLine(line);
 
-    internal static bool IsAgentLine(string line) => line.StartsWith("agent:", StringComparison.OrdinalIgnoreCase);
+    internal static bool IsAgentLine(string line) => DatalinkFactory.IsAgentLine(line);
 
-    /// <summary>Open the MS/TP node for the client, or null if the user did not confirm.</summary>
-    private async Task<IDatalinkPort?> OpenMstpAsync()
+    /// <summary>Open the MS/TP node for the client (and its agent, if it is one), or null if the user did not confirm.</summary>
+    private async Task<(IDatalinkPort Port, AgentConnection? Agent)?> OpenMstpAsync()
     {
         var line = MstpLine.Trim();
         if (line.Length == 0)
@@ -130,7 +131,7 @@ public sealed partial class MainViewModel
 
         if (IsAgentLine(line))
         {
-            return await OpenMstpAgentAsync(line[6..].Trim());
+            return await OpenMstpAgentAsync(line[6..].Trim()) is { } agent ? (agent.Port, agent) : null;
         }
 
         var options = MstpClientOptions();
@@ -140,45 +141,13 @@ public sealed partial class MainViewModel
             return null;
         }
 
-        IOctetLine octets = IsPipeLine(line)
-            ? await PipeOctetLine.ConnectAsync(line.StartsWith("pipe:", StringComparison.OrdinalIgnoreCase) ? line[5..] : line, options.BaudRate, TimeSpan.FromSeconds(3))
-            : SerialOctetLine.Open(line, options.BaudRate);
-        MstpPort port;
-        try
-        {
-            port = MstpPort.Start(octets, options);
-        }
-        catch
-        {
-            await octets.DisposeAsync();
-            throw;
-        }
-
-        port.Log += m => Write("MS/TP: " + m);
-        port.LineClosed += why => ConnectionLost(port, why);
-        MstpNode = port;
-        if (options.LowImpact)
-        {
-            Write($"On {octets.Name}: {options.DescribeImpact()}");
-            return port;
-        }
-
-        Write($"Joining {octets.Name} as MS/TP master {options.Mac} (Max_Master {options.MaxMaster}). This node transmits.");
-        var until = DateTime.UtcNow.AddSeconds(5);
-        // Wait for a token and for our successor to be found, so the first request can go out at once.
-        while (!port.SoleMaster && (port.TokensReceived == 0 || port.NextStation == options.Mac) && DateTime.UtcNow < until)
-        {
-            await Task.Delay(50);
-        }
-
-        Write(port.SoleMaster ? "MS/TP: no other master answered; we are the sole master on this bus."
-            : port.TokensReceived > 0 ? $"MS/TP: in the token ring; next station {port.NextStation}."
-            : $"MS/TP: no token after 5 s. Is the bus running, the baud right, and MAC {options.Mac} within the other masters' Max_Master?");
-        return port;
+        var port = await DatalinkFactory.OpenMstpAsync(line, options, m => Write("MS/TP: " + m), pipeTimeout: TimeSpan.FromSeconds(3),
+            started: p => p.Log += m => Write("MS/TP: " + m));
+        return (port, null);
     }
 
     /// <summary>Connect to an MS/TP agent in active mode; its node joins the bus with the settings in its agent.json.</summary>
-    private async Task<IDatalinkPort?> OpenMstpAgentAsync(string address)
+    private async Task<AgentConnection?> OpenMstpAgentAsync(string address)
     {
         if (address.Length == 0)
         {
@@ -197,29 +166,16 @@ public sealed partial class MainViewModel
             return null;
         }
 
-        var agent = await AgentConnection.ConnectAsync(address, new AgentClientOptions
+        var agent = await DatalinkFactory.ConnectAgentAsync(address, new AgentClientOptions
         {
             Token = token,
             Mode = AgentMode.Active,
             Fingerprint = Mstp.AgentFingerprint.Trim() is { Length: > 0 } fp ? fp : null,
             KnownAgentsPath = MstpAnalyzerViewModel.KnownAgentsPath,
             AcceptIntercepted = Mstp.AcceptIntercepted,
-        });
-        var w = agent.Welcome;
-        agent.Log += m => Write("Agent: " + m);
-        agent.Closed += e =>
-        {
-            if (e is not null)
-            {
-                Write("Agent connection closed: " + e.Message);
-            }
-
-            ConnectionLost(agent.Port, e is null ? $"the agent at {agent.Endpoint} closed the connection" : $"the agent at {agent.Endpoint}: {e.Message}");
-        };
-        Write($"Agent \"{w.Agent}\" at {agent.Endpoint}: {w.Line}, {w.BaudRate} baud, active as MAC {w.Mac}. Certificate {agent.Fingerprint}"
-            + (agent.FirstUse && Mstp.AgentFingerprint.Trim().Length == 0 ? " (first use: pinned now; check it against 'bactb-agent fingerprint')" : "")
-            + (agent.InterceptedBy is { } by ? $". WARNING: TLS is intercepted by \"{by}\", which can read the token and the traffic." : "."));
-        return agent.Port;
+        }, Write);
+        Write($"Agent certificate {agent.Fingerprint}.");
+        return agent;
     }
 
     /// <summary>The node's state for the status line, or null when not on a local MS/TP node.</summary>

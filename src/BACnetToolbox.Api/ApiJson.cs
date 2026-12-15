@@ -1,0 +1,135 @@
+using System.Globalization;
+using BACnetToolbox.Engine.Application;
+using BACnetToolbox.Engine.Explorer;
+using BACnetToolbox.Protocol;
+using BACnetToolbox.Protocol.Services;
+using BACnetToolbox.Transport.Bip;
+
+namespace BACnetToolbox.Api;
+
+/// <summary>GET /status.</summary>
+public sealed record StatusView(string Product, string Version, string Level, bool Connected, string? Link, DateTime? ConnectedUtc, int Devices, int Jobs, int EventClients);
+
+/// <summary>A local IPv4 network the server could connect on.</summary>
+public sealed record NetworkView(string Name, string Address, int PrefixLength, bool HasGateway);
+
+/// <summary>POST /connection. Only B/IP over the API for now; MS/TP and BACnet/SC transmit or need certificates.</summary>
+public sealed record ConnectRequest(string? Datalink, string? Interface, int? Port, string? Bbmd);
+
+/// <summary>POST /discover: an instance range (both or neither), how long to listen, and optionally a device address for a directed Who-Is.</summary>
+public sealed record DiscoverRequest(uint? Low, uint? High, double? Seconds, string? Address);
+
+/// <summary>The result of a discovery job.</summary>
+public sealed record DiscoverResult(IReadOnlyList<DeviceView> Devices, IReadOnlyList<RouterView> Routers);
+
+public sealed record RouterView(string Mac, IReadOnlyList<ushort> Networks);
+
+/// <summary>A device from its I-Am.</summary>
+public sealed record DeviceView(uint Instance, string Address, ushort? Network, string Mac, ushort VendorId, uint MaxApdu, string Segmentation);
+
+/// <summary>GET /devices/{instance}: the device object's main properties.</summary>
+public sealed record DeviceInfoView(DeviceView Device, string? Name, IReadOnlyList<PropertyView> Properties);
+
+public sealed record ObjectView(string Id, string Type, uint Instance, string? Name);
+
+/// <summary>A property's value(s) or the error the device gave for it. A BACnet error here is data, not a failed request.</summary>
+public sealed record PropertyView(string Property, uint? ArrayIndex, IReadOnlyList<ApiValue>? Values, BacnetErrorView? Error);
+
+/// <summary>
+/// A BACnet value: its application type, the value in JSON where it has a natural form (numbers, booleans, strings,
+/// object identifiers as "analog-value,1"), and the text the CLI shows (enumerations by name).
+/// </summary>
+public sealed record ApiValue(string Type, object? Value, string Text);
+
+/// <summary>A COV notification on the event stream.</summary>
+/// <summary>PUT a property. <c>value</c> is a JSON number, string, true/false or null (relinquish), or {"type", "value"}.</summary>
+public sealed record WriteRequest(System.Text.Json.JsonElement Value, string? Type, byte? Priority, uint? Index);
+
+public sealed record WriteView(uint Device, string Object, string Property, uint? ArrayIndex, byte? Priority, ApiValue Value);
+
+/// <summary>POST /subscriptions: SubscribeCOV, or SubscribeCOVProperty when <c>property</c> is given.</summary>
+public sealed record SubscriptionRequest(uint Device, string Object, string? Property, uint? Index, float? Increment, uint? Lifetime, bool? Confirmed);
+
+public sealed record SubscriptionView(uint Id, uint Device, string Object, string? Property, uint? ArrayIndex, float? Increment, uint Lifetime, bool Confirmed);
+
+/// <summary>DeviceCommunicationControl. Disabling needs minutes, so the device comes back by itself.</summary>
+public sealed record DccRequest(string State, ushort? Minutes, string? Password, bool Confirm);
+
+/// <summary>ReinitializeDevice: coldstart, warmstart or activate-changes.</summary>
+public sealed record ReinitializeRequest(string State, string? Password, bool Confirm);
+
+public sealed record DoneView(uint Device, string Action);
+
+public sealed record CovView(uint Device, string Object, IReadOnlyList<PropertyView> Values, bool Confirmed, DateTime ReceivedUtc);
+
+/// <summary>POST /decode.</summary>
+public sealed record DecodeRequest(string? Hex);
+
+public sealed record DecodeView(bool Complete, IReadOnlyList<DecodeNodeView> Layers);
+
+public sealed record DecodeNodeView(string Layer, string Text, bool IsError, IReadOnlyList<DecodeNodeView> Children);
+
+/// <summary>The connection on the event stream.</summary>
+public sealed record ConnectionView(bool Connected, string? Link, string? Reason = null);
+
+/// <summary>Turns engine results into the API's JSON shapes.</summary>
+public static class ApiJson
+{
+    public static DeviceView Device(DiscoveredDevice d) => new(
+        d.Instance,
+        d.Address.ToString(),
+        d.Address.Remote?.Network,
+        Convert.ToHexString(d.Address.Remote is { } r ? r.Mac : d.Address.Mac ?? []),
+        d.IAm.VendorId,
+        d.IAm.MaxApduLengthAccepted,
+        BacnetNames.Of(d.IAm.Segmentation));
+
+    public static NetworkView Network(LocalNetworks.Network n) => new(n.Name, n.Address.ToString(), n.PrefixLength, n.HasGateway);
+
+    public static RouterView Router(RouterInfo r) => new(Convert.ToHexString(r.Mac), r.Networks);
+
+    public static ObjectView Object(ObjectIdentifier id, string? name = null) => new(id.ToString(), BacnetNames.Of(id.Type), id.Instance, name);
+
+    public static PropertyView Property(ObjectIdentifier obj, ReadResult r) =>
+        new(BacnetNames.Of(r.Property), r.ArrayIndex, r.Value?.Select(v => Value(obj, r.Property, v)).ToList(), r.Error is { } e ? new BacnetErrorView(BacnetNames.Of(e.Class), BacnetNames.Of(e.Code)) : null);
+
+    public static PropertyView Property(ObjectIdentifier obj, PropertyValue v) =>
+        new(BacnetNames.Of(v.Property), v.ArrayIndex, [.. v.Value.Select(x => Value(obj, v.Property, x))], null);
+
+    public static CovView Cov(CovUpdate u) => new(u.Watch.DeviceId.Instance, u.Watch.Object.ToString(), [.. u.Values.Select(v => Property(u.Watch.Object, v))], u.Confirmed, u.ReceivedUtc);
+
+    public static ApiValue Value(ObjectIdentifier obj, PropertyIdentifier property, BacnetValue value)
+    {
+        var text = BacnetText.FormatValue(obj, property, value);
+        return value switch
+        {
+            BacnetValue.NullValue => new("null", null, text),
+            BacnetValue.BooleanValue b => new("boolean", b.Value, text),
+            BacnetValue.UnsignedValue u => new("unsigned", u.Value, text),
+            BacnetValue.SignedValue s => new("signed", s.Value, text),
+            BacnetValue.RealValue r => new("real", Number(r.Value), text),
+            BacnetValue.DoubleValue d => new("double", Number(d.Value), text),
+            BacnetValue.OctetStringValue o => new("octet-string", Convert.ToHexString(o.Value), text),
+            BacnetValue.CharacterStringValue c => new("character-string", c.Value.Value, text),
+            BacnetValue.BitStringValue => new("bit-string", text, text),
+            BacnetValue.EnumeratedValue e => new("enumerated", e.Value, text),
+            BacnetValue.DateValue => new("date", text, text),
+            BacnetValue.TimeValue => new("time", text, text),
+            BacnetValue.ObjectIdValue id => new("object-identifier", id.Value.ToString(), text),
+            BacnetValue.ConstructedValue c => new("constructed", c.Items.Select(i => Value(obj, property, i)).ToList(), text),
+            BacnetValue.ContextValue c => new("context", Convert.ToHexString(c.Content), text),
+            _ => new(value.GetType().Name, null, text),
+        };
+    }
+
+    /// <summary>JSON has no NaN or infinity: those go as text. A REAL goes as its shortest decimal form (21.5, not 21.5000000001).</summary>
+    private static object Number(double value) =>
+        double.IsFinite(value) ? value : value.ToString(CultureInfo.InvariantCulture);
+
+    private static object Number(float value) =>
+        float.IsFinite(value) ? double.Parse(value.ToString("R", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture) : value.ToString(CultureInfo.InvariantCulture);
+
+    public static DecodeView Decode(FrameDecode d) => new(d.Complete, [.. d.Layers.Select(Node)]);
+
+    private static DecodeNodeView Node(DecodeNode n) => new(n.Layer, n.Text, n.IsError, [.. n.Children.Select(Node)]);
+}

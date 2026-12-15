@@ -1,0 +1,40 @@
+# Sample GitHub Actions workflow: build bactb, start a simulated device and the integration API on the runner's
+# loopback, and check the device through the API with Python. To use it, copy this file to .github/workflows/.
+# Nothing on the runner talks to any network but 127.0.0.1.
+name: Device check through the bactb API
+
+on:
+  workflow_dispatch:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  device-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build bactb
+        run: dotnet build src/BACnetToolbox.Cli -c Release
+
+      - name: Check the simulated device through the API
+        env:
+          BACTB: dotnet src/BACnetToolbox.Cli/bin/Release/net10.0/bactb.dll
+          OUT_DIR: out/device-check
+        run: bash examples/ci/run-check.sh
+
+      - name: Keep the results and the audit file
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: device-check
+          path: out/device-check/

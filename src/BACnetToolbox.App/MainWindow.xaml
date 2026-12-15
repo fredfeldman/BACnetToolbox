@@ -87,6 +87,10 @@
             <StatusBarItem>
                 <ProgressBar IsIndeterminate="{Binding IsBusy}" Width="80" Height="12" Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibility}}" />
             </StatusBarItem>
+            <StatusBarItem DockPanel.Dock="Right" Visibility="{Binding Api.IsRunning, Converter={StaticResource BoolToVisibility}}">
+                <TextBlock Text="{Binding Api.Indicator}" Foreground="{StaticResource AccentBrush}" FontWeight="SemiBold" Margin="8,0"
+                           ToolTip="The integration API is on and shares this window's connection. The API tab lists its clients and stops it." />
+            </StatusBarItem>
             <StatusBarItem>
                 <TextBlock Text="{Binding Status}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Status}" />
             </StatusBarItem>
@@ -1551,6 +1555,69 @@
                                 <ListBox ItemsSource="{Binding Notifications}" BorderThickness="0" FontFamily="Consolas" AutomationProperties.Name="Event notifications" />
                             </GroupBox>
                         </Grid>
+                    </DockPanel>
+                </TabItem>
+                <TabItem Header="API" DataContext="{Binding Api}">
+                    <DockPanel>
+                        <GroupBox DockPanel.Dock="Top" Header="Integration API: HTTP + JSON for scripts, CI, dashboards and assistants" Padding="4" Margin="3">
+                            <StackPanel>
+                                <WrapPanel>
+                                    <Label Content="Listen on" />
+                                    <ComboBox ItemsSource="{Binding ListenChoices}" DisplayMemberPath="Display" SelectedItem="{Binding SelectedListen}" Width="230" Margin="3" IsEnabled="{Binding IsStopped}"
+                                              ToolTip="127.0.0.1 serves this PC only. A network address lets other computers in (for example a tablet), over TLS, after asking." />
+                                    <Label Content="TCP port" />
+                                    <TextBox Text="{Binding PortText, UpdateSourceTrigger=PropertyChanged}" Width="70" IsEnabled="{Binding IsStopped}" ToolTip="Port of the API (default 47880; 0 picks a free one)." />
+                                    <Button Content="Start API" Command="{Binding StartCommand}" ToolTip="Start listening. Clients share this window's connection: what they connect and discover shows here. Read only: nothing on a device can change." />
+                                    <Button Content="Stop API" Command="{Binding StopCommand}" ToolTip="Stop listening: running jobs are cancelled and event streams end. The connection stays." />
+                                </WrapPanel>
+                                <WrapPanel>
+                                    <Label Content="Clients may" />
+                                    <ComboBox ItemsSource="{Binding LevelChoices}" DisplayMemberPath="Display" SelectedItem="{Binding SelectedLevel}" Width="340" Margin="3" IsEnabled="{Binding IsStopped}" AutomationProperties.Name="API level"
+                                              ToolTip="Read only: nothing on a device can change. Write: properties, relinquish, COV subscriptions. Device control: also DeviceCommunicationControl and ReinitializeDevice (each request must carry &quot;confirm&quot;: true)." />
+                                    <CheckBox Content="Allow changes without asking (until the app closes)" IsChecked="{Binding AllowWithoutAsking}" VerticalAlignment="Center" Margin="6,3"
+                                              ToolTip="Off: each write or device-control request from a client opens the usual confirm dialog here. On: they go through unasked (still logged and audited). Never saved." />
+                                </WrapPanel>
+                                <WrapPanel>
+                                    <Label Content="Audit file" />
+                                    <TextBox Text="{Binding AuditPath, Mode=OneWay}" IsReadOnly="True" MinWidth="400" FontFamily="Consolas" AutomationProperties.Name="Audit file"
+                                             ToolTip="Every change a client asks for (allowed, refused or failed) as a JSON line. Next to the project when it has been saved. Never passwords or the token." />
+                                </WrapPanel>
+                                <WrapPanel>
+                                    <Label Content="Token" />
+                                    <TextBox Text="{Binding TokenText, Mode=OneWay}" IsReadOnly="True" Width="400" FontFamily="Consolas" ToolTip="Clients send it as 'Authorization: Bearer &lt;token&gt;'. Kept in memory only: never logged or saved, and new each time the app starts." />
+                                    <CheckBox Content="Show" IsChecked="{Binding ShowToken}" VerticalAlignment="Center" Margin="3" ToolTip="Show the token (mind shared screens)." />
+                                    <Button Content="Copy token" Command="{Binding CopyTokenCommand}" />
+                                    <Button Content="New token" Command="{Binding NewTokenCommand}" ToolTip="Make a new token (while the API is stopped); the old one stops working." />
+                                </WrapPanel>
+                                <WrapPanel>
+                                    <Label Content="Address" />
+                                    <TextBox Text="{Binding Address, Mode=OneWay}" IsReadOnly="True" Width="300" FontFamily="Consolas" />
+                                    <Button Content="Copy address" Command="{Binding CopyAddressCommand}" />
+                                    <Button Content="Copy MCP setup" Command="{Binding CopyMcpSetupCommand}"
+                                            ToolTip="Copies an MCP server entry for AI assistants (Claude Desktop, Claude Code, VS Code …): bactb mcp --url with this API's address and token. The assistant gets this API's level; changes still ask you here." />
+                                    <Label Content="TLS certificate" />
+                                    <TextBox Text="{Binding Fingerprint, Mode=OneWay}" IsReadOnly="True" MinWidth="200" FontFamily="Consolas" ToolTip="SHA-256 fingerprint of the certificate made for this session, for clients to check. None on this PC only." />
+                                </WrapPanel>
+                                <TextBlock Text="{Binding StatusText}" Margin="3,2" TextWrapping="Wrap" FontWeight="SemiBold" />
+                            </StackPanel>
+                        </GroupBox>
+                        <GroupBox Header="Clients (by the name they send in X-Client-Name, and their address)" Margin="3">
+                            <DockPanel>
+                                <WrapPanel DockPanel.Dock="Top">
+                                    <Button Content="End event streams" Command="{Binding EndStreamsCommand}" ToolTip="Close the selected client's event streams. It can still send requests while it has the token: to lock everyone out, stop the API or make a new token." />
+                                </WrapPanel>
+                                <DataGrid ItemsSource="{Binding Clients}" SelectedItem="{Binding SelectedClient}" AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column" AutomationProperties.Name="API clients">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="Client" Binding="{Binding Value.Name}" />
+                                        <DataGridTextColumn Header="Address" Binding="{Binding Value.Address}" />
+                                        <DataGridTextColumn Header="First seen" Binding="{Binding Value.FirstSeen}" />
+                                        <DataGridTextColumn Header="Last seen" Binding="{Binding Value.LastSeen}" />
+                                        <DataGridTextColumn Header="Requests" Binding="{Binding Value.Requests}" />
+                                        <DataGridTextColumn Header="Event streams" Binding="{Binding Value.EventStreams}" Width="*" />
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </DockPanel>
+                        </GroupBox>
                     </DockPanel>
                 </TabItem>
             </TabControl>

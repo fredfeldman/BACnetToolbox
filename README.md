@@ -78,6 +78,80 @@ interface), `-p` (UDP port), `--bbmd`, `-a` (device address, skipping Who-Is), `
 | 4 | A bug in `bactb` (set `BACTB_DEBUG=1` for details) |
 | 130 | Cancelled with Ctrl+C |
 
+## Integration API
+
+An HTTP + JSON API for scripts, CI, other software and AI assistants (MCP): connect over B/IP, discover (as a job), read devices,
+objects and properties, decode frames, and follow events (Server-Sent Events). It is read only unless whoever
+starts it allows more:
+
+- **Write** (`--allow-writes`, or "Clients may" on the API tab): write properties, relinquish priorities, COV
+  subscriptions.
+- **Device control** (`--allow-device-control`): also DeviceCommunicationControl and ReinitializeDevice (cold or warm
+  start, activate changes). Each request must carry `"confirm": true`, and disabling communication needs minutes,
+  so the device comes back by itself.
+- In the app, each change is shown for you to allow or refuse, unless you tick "Allow changes without asking".
+- Every change a client asks for (allowed, refused or failed) goes to the log and an audit file of JSON lines:
+  `--audit`, else `bactb-api-audit.jsonl` in the current folder; in the app, next to the saved project. Passwords and
+  the token are never written.
+
+- In the app, the API tab starts it. It shares the window's connection: what a script connects and discovers
+  shows in the window, and the tab lists the clients.
+- `bactb serve` runs it without the window.
+
+```powershell
+bactb serve --connect -i 127.0.0.1
+```
+
+- It listens on 127.0.0.1:47880 only. Another address (`--listen`) is served over TLS, with `--api-cert` or a
+  certificate made in memory for the run (its fingerprint is printed).
+- Every request needs `Authorization: Bearer <token>`. The token is new each start and printed once, or taken
+  from `BACTB_API_TOKEN`. It is never written to a file or a log.
+- The API is described at `/api/v1/openapi.json`. Long operations return `202` with a job (`/api/v1/jobs/{id}`).
+- Requests are limited to one at a time per device, and fewer in flight on MS/TP, so a busy script cannot flood the bus.
+
+With `BACTB_API_TOKEN` set before starting `serve`, from PowerShell:
+
+```powershell
+$h = @{ Authorization = "Bearer $env:BACTB_API_TOKEN" }
+Invoke-RestMethod http://127.0.0.1:47880/api/v1/discover -Method Post -Headers $h -ContentType application/json -Body '{"seconds":3}'
+Invoke-RestMethod http://127.0.0.1:47880/api/v1/devices/1234/objects/ai:1/properties/pv -Headers $h
+```
+
+With `--allow-writes`, write and relinquish priority 8:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:47880/api/v1/devices/1234/objects/av:1/properties/pv -Method Put -Headers $h -ContentType application/json -Body '{"value":21.5,"priority":8}'
+Invoke-RestMethod "http://127.0.0.1:47880/api/v1/devices/1234/objects/av:1/properties/pv?priority=8" -Method Delete -Headers $h
+```
+
+### AI assistants (MCP)
+
+The same operations are offered as Model Context Protocol tools (`discover`, `read_property`, `write_property`,
+`relinquish`, `subscribe_cov`, `device_communication_control` …), with read-only and destructive hints. The server's
+level decides which tools are listed and allowed; an assistant cannot raise it, and changes still go through the
+app's confirm dialog and the audit file. Device-control tools need `confirm: true`.
+
+- `bactb mcp` serves the tools over stdio, with its own connection and no network port. Read only unless
+  `--allow-writes` or `--allow-device-control`:
+
+  ```json
+  { "mcpServers": { "bactb": { "command": "bactb", "args": ["mcp", "--connect", "-i", "127.0.0.1"] } } }
+  ```
+
+- `bactb mcp --url http://127.0.0.1:47880/api/v1/` gives an assistant the open app's (or a `bactb serve`'s)
+  connection, with the token in `BACTB_API_TOKEN`. On the app's API tab, **Copy MCP setup** copies this entry with the
+  address and token filled in.
+- Assistants that speak MCP over HTTP can use `http://127.0.0.1:47880/api/v1/mcp` with the bearer token. Some security
+  software (seen with Norton) breaks plain HTTP to paths ending in `/mcp`; use `bactb mcp --url` there.
+
+### Guide, Python and CI
+
+The full guide (safety rules, values and errors, every endpoint, events, MCP, troubleshooting) is
+[docs/integration-api.md](docs/integration-api.md). [examples/python](examples/python) has a standard-library client
+and scripts (discover and read, write and relinquish, watch COV, a CI check with JUnit output), and
+[examples/ci](examples/ci) runs that check against `bactb sim --iam-to-asker` and `bactb serve` on loopback, with a
+GitHub Actions workflow to copy.
+
 ## Repository layout
 
 | Folder | Contents |
@@ -86,12 +160,16 @@ interface), `-p` (UDP port), `--bbmd`, `-a` (device address, skipping Who-Is), `
 | `src/BACnetToolbox.Datalink` | B/IP and B/IPv6 BVLL, MS/TP frames and state machines, BVLC-SC |
 | `src/BACnetToolbox.Transport` | B/IP, B/IPv6, MS/TP serial, BACnet/SC, capture |
 | `src/BACnetToolbox.Engine` | Client, simulator, emulation, analyzers, tests and audits |
+| `src/BACnetToolbox.Hosting` | One connection shared by the window, the CLI and the integration API: opening each datalink, the session with its client, COV and devices heard |
+| `src/BACnetToolbox.Api` | The integration API: HTTP + JSON, jobs, event stream, token and TLS rules (`bactb serve`), and its MCP tools (`bactb mcp`) |
 | `src/BACnetToolbox.Project` | Project files, reports, exports, capture logs |
 | `src/BACnetToolbox.Scripting` | C# scripts for emulated devices |
 | `src/BACnetToolbox.App` | The WPF desktop app |
 | `src/BACnetToolbox.Cli` | `bactb` |
 | `src/BACnetToolbox.Agent` | `bactb-agent` for the Raspberry Pi |
 | `tests/` | Unit and integration tests |
+| `docs/` | The integration API guide |
+| `examples/` | Python client and scripts for the API, and a CI sample |
 | `deploy/` | Windows installer and Pi agent setup |
 | `tools/` | Enumeration generator and icon script |
 

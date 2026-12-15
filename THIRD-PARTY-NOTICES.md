@@ -38,6 +38,7 @@ not code.
 | GLFW (native `glfw3.dll`, via OpenTK) | zlib | App (shipped with OpenTK; not used) |
 
 BACnet/SC and BACnet/IPv6 (M9) add no packages: WebSocket, TLS 1.3 and certificates come from .NET itself.
+The integration API (`bactb serve`) adds no packages either: it uses ASP.NET Core (Kestrel, minimal APIs), the shared framework that ships with .NET (MIT), and its OpenAPI description is written by hand.
 
 ## Build tools (not linked)
 
@@ -46,5 +47,5 @@ BACnet/SC and BACnet/IPv6 (M9) add no packages: WebSocket, TLS 1.3 and certifica
 | Inno Setup 6 | Inno Setup License (permissive, BSD-style) | `deploy/windows/installer.iss` builds the installer; its setup stub is part of `BACnetToolBox-…-setup.exe` |
 | Windows SDK signtool | Microsoft SDK licence | optional signing in `deploy/windows/build.ps1`; not redistributed |
 
-The .NET runtime is bundled in the self-contained release (MIT, © .NET Foundation and contributors).
+The .NET runtime, with ASP.NET Core for `bactb`, is bundled in the self-contained release (MIT, © .NET Foundation and contributors).
 Npcap is not bundled; the installer only points to it.

@@ -75,6 +75,28 @@ public sealed class SimulatorTests
         return Assert.IsType<BacnetError>(ex.BasicError);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task With_iam_to_asker_a_directed_who_is_is_answered_where_broadcasts_go_nowhere(bool toAsker)
+    {
+        // The simulator's broadcasts go to a port nobody listens on, as on a PC or runner where loopback broadcasts are lost.
+        var simUdp = LoopbackDevice.FreePort();
+        var clientUdp = LoopbackDevice.FreePort();
+        var simPort = await BipPort.OpenAsync(new BipPortOptions { LocalAddress = IPAddress.Loopback, Port = simUdp, ReuseAddress = false, BroadcastEndPoint = new IPEndPoint(IPAddress.Loopback, LoopbackDevice.FreePort()) });
+        var profile = BACnetToolbox.Engine.Simulator.SimProfile.FromCounts("av:1", new SimDeviceOptions { Instance = 4501, AnnounceOnStart = false, IAmToAsker = toAsker, Seed = 1 });
+        var (objs, _) = profile.Build();
+        await using var sim = new SimulatedDevice(new NetworkLayer(simPort), profile.Device, objs);
+        await sim.StartAsync();
+
+        await using var session = new BACnetToolbox.Hosting.ToolboxSession();
+        var bip = await BipPort.OpenAsync(new BipPortOptions { LocalAddress = IPAddress.Loopback, Port = clientUdp, ReuseAddress = false, BroadcastEndPoint = new IPEndPoint(IPAddress.Loopback, LoopbackDevice.FreePort()) });
+        session.Attach(bip, new ClientOptions { ApduTimeout = TimeSpan.FromSeconds(1), Retries = 1 });
+        var to = new BacnetAddress(await BACnetToolbox.Hosting.LinkAddress.ParseAsync(bip, $"127.0.0.1:{simUdp}", CancellationToken.None));
+        var found = await session.DiscoverAsync(null, null, TimeSpan.FromMilliseconds(500), to);
+        Assert.Equal(toAsker, found.Devices.Any(d => d.Instance == 4501));
+    }
+
     [Fact]
     public async Task Discovery_and_the_device_object()
     {

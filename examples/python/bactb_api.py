@@ -1,0 +1,193 @@
+"""A small client for the BACnet Tool Box integration API (bactb serve, or the app's API tab).
+
+Standard library only (Python 3.9+). Copy this file next to your script, or put examples/python on PYTHONPATH.
+
+    from bactb_api import Api
+    api = Api("http://127.0.0.1:47880/api/v1/", token)     # token: bactb serve prints it, or BACTB_API_TOKEN
+    for device in api.discover(seconds=3):
+        print(device["instance"], device["address"])
+    print(api.read_value(1234, "av:1", "present-value"))
+
+Every call raises ApiError with the server's status and message when the API refuses or a device does not answer.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any, Iterator, Optional
+
+__all__ = ["Api", "ApiError", "from_environment"]
+
+
+class ApiError(Exception):
+    """An error answer from the API: HTTP status, message, and the device's BACnet error when there was one."""
+
+    def __init__(self, status: int, message: str, bacnet: Optional[dict] = None):
+        super().__init__(f"{status}: {message}")
+        self.status = status
+        self.message = message
+        self.bacnet = bacnet
+
+
+class Api:
+    """The API at base_url (ending in /api/v1/), with its bearer token.
+
+    client_name is shown in the app's client list, its log and the audit file (X-Client-Name).
+    """
+
+    def __init__(self, base_url: str, token: str, client_name: str = "python", timeout: float = 30.0):
+        self.base_url = base_url if base_url.endswith("/") else base_url + "/"
+        self._token = token
+        self.client_name = client_name
+        self.timeout = timeout
+
+    # -- plumbing ---------------------------------------------------------------------------------
+
+    def _open(self, method: str, path: str, body: Any = None, query: Optional[dict] = None, timeout: Optional[float] = None):
+        url = urllib.parse.urljoin(self.base_url, path)
+        query = {k: v for k, v in (query or {}).items() if v is not None}
+        if query:
+            url += "?" + urllib.parse.urlencode({k: str(v).lower() if isinstance(v, bool) else v for k, v in query.items()})
+        data = None if body is None else json.dumps({k: v for k, v in body.items() if v is not None or k == "value"}).encode()
+        request = urllib.request.Request(url, data=data, method=method)
+        request.add_header("Authorization", f"Bearer {self._token}")
+        request.add_header("X-Client-Name", self.client_name)
+        if data is not None:
+            request.add_header("Content-Type", "application/json")
+        try:
+            return urllib.request.urlopen(request, timeout=timeout or self.timeout)
+        except urllib.error.HTTPError as e:
+            text = e.read().decode("utf-8", "replace")
+            try:
+                error = json.loads(text)
+                raise ApiError(e.code, error.get("error", text), error.get("bacnet")) from None
+            except ValueError:
+                raise ApiError(e.code, text or e.reason) from None
+        except urllib.error.URLError as e:
+            raise ApiError(0, f"cannot reach {url}: {e.reason}") from None
+
+    def request(self, method: str, path: str, body: Any = None, query: Optional[dict] = None, timeout: Optional[float] = None) -> Any:
+        with self._open(method, path, body, query, timeout) as response:
+            text = response.read().decode("utf-8")
+        return json.loads(text) if text else None
+
+    def get(self, path: str, **query: Any) -> Any:
+        return self.request("GET", path, query=query)
+
+    # -- server and connection ----------------------------------------------------------------------
+
+    def status(self) -> dict:
+        """Level (read, write, device-control), whether it is connected, devices heard."""
+        return self.get("status")
+
+    def networks(self) -> list:
+        return self.get("networks")
+
+    def connect(self, interface: str, port: int = 47808, bbmd: Optional[str] = None) -> dict:
+        """Connect over B/IP on the named interface (never guessed for you)."""
+        return self.request("POST", "connection", {"datalink": "bip", "interface": interface, "port": port, "bbmd": bbmd})
+
+    def disconnect(self) -> dict:
+        return self.request("DELETE", "connection")
+
+    # -- devices and properties -----------------------------------------------------------------------
+
+    def discover(self, seconds: float = 3, low: Optional[int] = None, high: Optional[int] = None, address: Optional[str] = None) -> list:
+        """Who-Is (to address only, when given) and wait; returns the devices heard."""
+        job = self.request("POST", "discover", {"seconds": seconds, "low": low, "high": high, "address": address})
+        return self.wait(job["id"], seconds + 30)["result"]["devices"]
+
+    def wait(self, job_id: str, timeout: float = 330) -> dict:
+        """Wait for a job; raises ApiError if it failed or was cancelled."""
+        until = time.monotonic() + timeout
+        while True:
+            job = self.get(f"jobs/{urllib.parse.quote(job_id)}")
+            if job["state"] != "running":
+                if job["state"] != "succeeded":
+                    raise ApiError(500, f"job {job_id} {job['state']}: {job.get('error')}")
+                return job
+            if time.monotonic() > until:
+                raise ApiError(504, f"job {job_id} still running after {timeout} s")
+            time.sleep(0.2)
+
+    def devices(self) -> list:
+        return self.get("devices")
+
+    def device(self, instance: int) -> dict:
+        return self.get(f"devices/{instance}")
+
+    def objects(self, instance: int, names: bool = True) -> list:
+        return self.get(f"devices/{instance}/objects", names=names)
+
+    def properties(self, instance: int, obj: str) -> list:
+        return self.get(f"devices/{instance}/objects/{_seg(obj)}/properties")
+
+    def read(self, instance: int, obj: str, prop: str = "present-value", index: Optional[int] = None) -> dict:
+        """One property as {property, values: [{type, value, text}], error?}. A BACnet error comes back as data."""
+        return self.get(f"devices/{instance}/objects/{_seg(obj)}/properties/{_seg(prop)}", index=index)
+
+    def read_value(self, instance: int, obj: str, prop: str = "present-value", index: Optional[int] = None) -> Any:
+        """The value of a single-valued property; raises ApiError when the device answered with an error."""
+        answer = self.read(instance, obj, prop, index)
+        if answer.get("error"):
+            raise ApiError(502, f"{obj} {prop}: {answer['error']['class']}/{answer['error']['code']}", answer["error"])
+        values = answer.get("values") or []
+        return values[0]["value"] if len(values) == 1 else [v["value"] for v in values]
+
+    # -- changes (the server must allow them) -------------------------------------------------------------
+
+    def write(self, instance: int, obj: str, prop: str, value: Any, priority: Optional[int] = None,
+              type: Optional[str] = None, index: Optional[int] = None) -> dict:
+        """WriteProperty. Needs the write level (bactb serve --allow-writes); the person at the app may be asked."""
+        return self.request("PUT", f"devices/{instance}/objects/{_seg(obj)}/properties/{_seg(prop)}",
+                            {"value": value, "priority": priority, "type": type, "index": index})
+
+    def relinquish(self, instance: int, obj: str, priority: int, prop: str = "present-value", index: Optional[int] = None) -> dict:
+        return self.request("DELETE", f"devices/{instance}/objects/{_seg(obj)}/properties/{_seg(prop)}",
+                            query={"priority": priority, "index": index})
+
+    def subscribe(self, instance: int, obj: str, prop: Optional[str] = None, lifetime: int = 300,
+                  increment: Optional[float] = None, confirmed: bool = False) -> dict:
+        """COV subscription (renewed by the server until unsubscribe or disconnect); notifications arrive as 'cov' events."""
+        return self.request("POST", "subscriptions", {"device": instance, "object": obj, "property": prop,
+                                                      "lifetime": lifetime, "increment": increment, "confirmed": confirmed})
+
+    def unsubscribe(self, subscription_id: int) -> dict:
+        return self.request("DELETE", f"subscriptions/{subscription_id}")
+
+    # -- events ----------------------------------------------------------------------------------------
+
+    def events(self, seconds: Optional[float] = None) -> Iterator[dict]:
+        """Server-Sent Events as dicts {id, type, timeUtc, data}: device, router, cov, connection, job, log.
+
+        Stops after `seconds` (checked when an event or the 15 s keep-alive arrives), or runs until you break.
+        """
+        until = None if seconds is None else time.monotonic() + seconds
+        with self._open("GET", "events", timeout=30) as stream:
+            data = []
+            for raw in stream:
+                line = raw.decode("utf-8").rstrip("\r\n")
+                if line.startswith("data:"):
+                    data.append(line[5:].strip())
+                elif line == "" and data:
+                    yield json.loads("\n".join(data))
+                    data = []
+                if until is not None and time.monotonic() > until:
+                    return
+
+
+def _seg(text: str) -> str:
+    return urllib.parse.quote(str(text), safe="")
+
+
+def from_environment(client_name: str = "python") -> Api:
+    """The API named by BACTB_API_URL (default http://127.0.0.1:47880/api/v1/) with the token in BACTB_API_TOKEN."""
+    token = os.environ.get("BACTB_API_TOKEN")
+    if not token:
+        raise SystemExit("Set BACTB_API_TOKEN to the API's token (bactb serve prints it; the app's API tab has Copy token).")
+    return Api(os.environ.get("BACTB_API_URL", "http://127.0.0.1:47880/api/v1/"), token, client_name)

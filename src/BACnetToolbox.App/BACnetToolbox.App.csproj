@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
-    <ProjectReference Include="..\BACnetToolbox.Engine\BACnetToolbox.Engine.csproj" />
+    <ProjectReference Include="..\BACnetToolbox.Api\BACnetToolbox.Api.csproj" />
     <ProjectReference Include="..\BACnetToolbox.Project\BACnetToolbox.Project.csproj" />
   </ItemGroup>
 
