@@ -23,6 +23,7 @@ public static class BacnetParse
         ["sch"] = ObjectType.Schedule,
         ["cal"] = ObjectType.Calendar,
         ["tl"] = ObjectType.TrendLog,
+        ["al"] = ObjectType.AuditLog,
         ["file"] = ObjectType.File,
         ["ee"] = ObjectType.EventEnrollment,
     };

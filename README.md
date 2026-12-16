@@ -8,7 +8,7 @@ app (`BACnetToolBox.exe`) and a command line (`bactb`); both are built on the sa
 - **Client:** find devices and routers (Who-Is, Who-Is-Router-To-Network), browse objects and properties, read
   and write, COV subscriptions, schedules and calendars, trend logs, alarms and events, file transfer, backup and
   restore, and device management (clock sync, creating and deleting objects, Who-Has, text messages, giving new
-  devices an instance with You-Are, ReadRange). Over B/IP, B/IPv6, MS/TP (an RS-485 adapter, joining the token ring) and BACnet/SC (TLS 1.3 to a hub).
+  devices an instance with You-Are, ReadRange), and audit logs (who changed what, with AuditLogQuery). Over B/IP, B/IPv6, MS/TP (an RS-485 adapter, joining the token ring) and BACnet/SC (TLS 1.3 to a hub).
 - **Simulator and emulation:** simulated devices that answer like real ones, with fault injection (errors,
   rejects, aborts, delays, MS/TP faults). A real controller can be cloned to an editable profile and emulated.
 - **Passive analysis:** an MS/TP bus analyzer (token ring, timing, missed tokens, late replies, CRC errors) and a
@@ -99,6 +99,23 @@ first and is written to the log. Nothing is broadcast unless `--broadcast` or `-
 `--unconfigured --serial SN` it starts without an instance and sends Who-Am-I until a matching You-Are, and
 `--allow-delete-all` lets DeleteObject remove its profile's objects too (by default only objects made by
 CreateObject).
+
+### Audit logs
+
+BACnet 2020 devices can keep an Audit Log: a record of each change made to them (writes, created and deleted
+objects, communication control, resets, subscriptions, clock changes), who asked for it and whether it worked.
+`bactb audit` reads it and changes nothing:
+
+| Command | Does |
+|---------|------|
+| `bactb audit query N [--log al:1] [--object av:1] [--property pv] [--priority P] [--operations write,create] [--successful]` | AuditLogQuery by target: changes made to device N, oldest first |
+| `bactb audit query N --source-device S` (or `--source-address ip:port`) | AuditLogQuery by source: changes asked for by that device or address |
+| `bactb audit query N … --start SEQ --count C` | Page through a long log (the end of each run says where to carry on) |
+| `bactb audit listen [--seconds S]` | Print audit notifications sent to this PC; confirmed ones are acknowledged |
+| `bactb read-range N al:1 log-buffer [--position P --count C]` | The raw Log_Buffer with ReadRange |
+
+A simulated device keeps one with `--objects …,al:1`: it records what is done to it (including attempts that
+failed), clock changes, and audit notifications other devices send it, and answers AuditLogQuery and ReadRange.
 
 ## Integration API
 

@@ -418,8 +418,14 @@ public sealed partial class SimulatedDevice : IAsyncDisposable
                     set = set.ToLocalTime();
                 }
 
+                var moved = set - Now;
                 _clockOffset = set - DateTime.Now;
                 Log?.Invoke($"Clock set to {set:yyyy-MM-dd HH:mm:ss} by {e.Source}");
+                AuditTimeChange(moved);
+                break;
+
+            case UnconfirmedService.UnconfirmedAuditNotification when ServiceCodec.Decode<AuditNotificationRequest>(u.ServiceData).Value is { } audit:
+                ReceivedUnconfirmedAudit(audit);
                 break;
 
             case UnconfirmedService.UnconfirmedTextMessage when ServiceCodec.Decode<TextMessageRequest>(u.ServiceData).Value is { } text:
@@ -494,6 +500,7 @@ public sealed partial class SimulatedDevice : IAsyncDisposable
         lock (_gate)
         {
             reply = Execute(request);
+            Audit(request, reply);
             written = [.. _written];
             _written.Clear();
         }
@@ -606,6 +613,8 @@ public sealed partial class SimulatedDevice : IAsyncDisposable
         ConfirmedService.CreateObject => Decode<CreateObjectRequest>(r, CreateObject),
         ConfirmedService.DeleteObject => Decode<ObjectIdentifierBody>(r, DeleteObject),
         ConfirmedService.ConfirmedTextMessage => Decode<TextMessageRequest>(r, req => ReceivedText(r.Source, req, confirmed: true)),
+        ConfirmedService.AuditLogQuery when AuditLogs.Any() => Decode<AuditLogQueryRequest>(r, AuditLogQuery),
+        ConfirmedService.ConfirmedAuditNotification when AuditLogs.Any() => Decode<AuditNotificationRequest>(r, ReceivedAudit),
         _ => new ServerReply.Reject(RejectReason.UnrecognizedService),
     };
 
@@ -641,7 +650,7 @@ public sealed partial class SimulatedDevice : IAsyncDisposable
             return (null, recorded);
         }
 
-        if (p is PropertyIdentifier.All or PropertyIdentifier.Required or PropertyIdentifier.Optional || (p == PropertyIdentifier.LogBuffer && o.Trend is not null))
+        if (p is PropertyIdentifier.All or PropertyIdentifier.Required or PropertyIdentifier.Optional || (p == PropertyIdentifier.LogBuffer && (o.Trend is not null || o.Audit is not null)))
         {
             return (null, new BacnetError(ErrorClass.Property, ErrorCode.ReadAccessDenied));
         }
@@ -707,7 +716,7 @@ public sealed partial class SimulatedDevice : IAsyncDisposable
             {
                 if (o is not null && p.Property is PropertyIdentifier.All or PropertyIdentifier.Required or PropertyIdentifier.Optional)
                 {
-                    var props = o.Properties.Where(x => x != PropertyIdentifier.LogBuffer || o.Trend is null).Where(x => p.Property switch
+                    var props = o.Properties.Where(x => x != PropertyIdentifier.LogBuffer || (o.Trend is null && o.Audit is null)).Where(x => p.Property switch
                     {
                         PropertyIdentifier.Required => o.IsRequired(x),
                         PropertyIdentifier.Optional => !o.IsRequired(x),
@@ -922,6 +931,11 @@ public sealed partial class SimulatedDevice : IAsyncDisposable
                     trend.Enabled = b.Value;
                 }
 
+                if (p == PropertyIdentifier.Enable && o.Audit is { } audit)
+                {
+                    audit.Enabled = b.Value;
+                }
+
                 break;
 
             case PropertyIdentifier.CovIncrement:
@@ -965,6 +979,7 @@ public sealed partial class SimulatedDevice : IAsyncDisposable
                 }
 
                 o.Trend?.Clear();
+                o.Audit?.Clear();
                 break;
 
             case PropertyIdentifier.LogInterval or PropertyIdentifier.ApduTimeout or PropertyIdentifier.NumberOfApduRetries:
@@ -1387,6 +1402,11 @@ public sealed partial class SimulatedDevice : IAsyncDisposable
             return Error(ErrorClass.Object, ErrorCode.UnknownObject);
         }
 
+        if (o.Audit is { } audit && req.Property == PropertyIdentifier.LogBuffer)
+        {
+            return req.ArrayIndex is not null ? Error(ErrorClass.Property, ErrorCode.PropertyIsNotAnArray) : ReadAuditRange(request, req, audit);
+        }
+
         if (o.Trend is not { } trend || req.Property != PropertyIdentifier.LogBuffer)
         {
             return o.Has(req.Property) ? Error(ErrorClass.Property, ErrorCode.PropertyIsNotAList) : Error(ErrorClass.Property, ErrorCode.UnknownProperty);
@@ -1397,8 +1417,13 @@ public sealed partial class SimulatedDevice : IAsyncDisposable
             return Error(ErrorClass.Property, ErrorCode.PropertyIsNotAnArray);
         }
 
-        var all = trend.Records;
-        IEnumerable<(uint Sequence, DateTime Time, LogRecord Record)> pick;
+        return RangeReply(request, req, [.. trend.Records.Select(x => ((ulong)x.Sequence, x.Time, (object)x.Record))], PropertyDatatypes.Find(PropertyIdentifier.LogBuffer, ObjectType.TrendLog)!);
+    }
+
+    /// <summary>The ReadRange-ACK for a log buffer: the whole list, or by position, sequence number or time, cut to what fits.</summary>
+    private ServerReply RangeReply(ConfirmedRequest request, ReadRangeRequest req, List<(ulong Sequence, DateTime Time, object Record)> all, PropertyDatatype datatype)
+    {
+        IEnumerable<(ulong Sequence, DateTime Time, object Record)> pick;
         var withSequence = false;
         switch (req.Range)
         {
@@ -1428,15 +1453,14 @@ public sealed partial class SimulatedDevice : IAsyncDisposable
         var capacity = (request.SegmentedResponseAccepted && Options.Segmentation is Segmentation.SegmentedBoth or Segmentation.SegmentedTransmit
             ? Math.Min(request.ClientMaxSegments ?? 64, 64) * (Math.Min(request.ClientMaxApdu, _server.Options.MaxApduAccepted) - 5)
             : Math.Min(request.ClientMaxApdu, _server.Options.MaxApduAccepted) - 3) - 40;
-        var datatype = PropertyDatatypes.Find(PropertyIdentifier.LogBuffer, ObjectType.TrendLog)!;
         while (true)
         {
-            var data = PropertyDatatypes.Encode(new TypedPropertyValue(datatype, [.. items.Select(x => (object)x.Record)]));
+            var data = PropertyDatatypes.Encode(new TypedPropertyValue(datatype, [.. items.Select(x => x.Record)]));
             var first = items.Count > 0 && all.Count > 0 && items[0].Sequence == all[0].Sequence;
             var last = items.Count > 0 && all.Count > 0 && items[^1].Sequence == all[^1].Sequence;
             var more = items.Count < pick.Count();
             var ack = new ReadRangeAck(req.ObjectId, req.Property, null, new BacnetBitString([first, last, more]), (uint)items.Count, data,
-                withSequence && items.Count > 0 ? items[0].Sequence : null);
+                withSequence && items.Count > 0 ? (uint)items[0].Sequence : null);
             var encoded = ServiceCodec.Encode(ack);
             if (encoded.Length <= capacity || items.Count == 0)
             {
@@ -1822,7 +1846,11 @@ public sealed partial class SimulatedDevice : IAsyncDisposable
         d.Set(PropertyIdentifier.Description, BacnetValue.String(o.Description));
         d.Set(PropertyIdentifier.ProtocolVersion, BacnetValue.Unsigned(1), required: true);
         d.Set(PropertyIdentifier.ProtocolRevision, BacnetValue.Unsigned(22), required: true);
-        d.Set(PropertyIdentifier.ProtocolServicesSupported, new BacnetValue.BitStringValue(new BacnetBitString(Enumerable.Range(0, 49).Select(i => ServicesExecuted.Contains(i)))), required: true);
+        d.Computed(PropertyIdentifier.ProtocolServicesSupported, () =>
+        {
+            var audit = _objects.Any(x => x.Audit is not null);
+            return [new BacnetValue.BitStringValue(new BacnetBitString(Enumerable.Range(0, 49).Select(i => ServicesExecuted.Contains(i) || (audit && AuditServices.Contains(i)))))];
+        }, required: true);
         d.Computed(PropertyIdentifier.ProtocolObjectTypesSupported, () =>
         {
             var types = _objects.Select(x => (int)x.Type).ToHashSet();

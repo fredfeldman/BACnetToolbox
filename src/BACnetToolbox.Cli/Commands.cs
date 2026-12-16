@@ -72,6 +72,7 @@ internal static class Commands
         root.Add(CovCommand.Build());
         root.Add(CovCommand.BuildMultiple());
         root.Add(AlarmCommands.Build());
+        root.Add(AuditCommands.Build());
 
         foreach (var c in FileCommands.Build())
         {

@@ -105,9 +105,25 @@ public class ServiceCoverageTests
             },
             new AuditNotification(BacnetRecipient.OfDevice(Dev), AuditOperation.Delete, BacnetRecipient.OfDevice(Dev)),
         ]);
-        yield return new AuditLogQueryRequest(new ObjectIdentifier(ObjectType.AuditLog, 1), new BacnetValue.ConstructedValue(0, [new BacnetValue.ContextValue(0, [1])]), 100, 50);
-        yield return new AuditLogQueryRequest(new ObjectIdentifier(ObjectType.AuditLog, 1), new BacnetValue.ConstructedValue(1, []), null, 50);
-        yield return new AuditLogQueryAck(new ObjectIdentifier(ObjectType.AuditLog, 1), [new BacnetValue.ContextValue(0, [1])], true);
+        var log = new ObjectIdentifier(ObjectType.AuditLog, 1);
+        yield return new AuditLogQueryRequest(log, new AuditQueryByTarget(Dev)
+        {
+            Address = BacnetRecipient.OfAddress(5, [0x0A]), Object = Ai1, Property = PropertyIdentifier.PriorityArray, ArrayIndex = 8, Priority = 8,
+            Operations = AuditLogQueryParameters.Flags([AuditOperation.Write, AuditOperation.Delete]), SuccessfulOnly = true,
+        }, 100, 50);
+        yield return new AuditLogQueryRequest(log, new AuditQueryByTarget(Dev), null, 1);
+        yield return new AuditLogQueryRequest(log, new AuditQueryBySource(Dev) { Address = BacnetRecipient.OfAddress(0, [127, 0, 0, 1, 0xBA, 0xC0]), Object = Ai1 }, null, 50);
+        yield return new AuditLogQueryRequest(log, new AuditQueryBySource(Dev) { Operations = AuditLogQueryParameters.Flags([AuditOperation.Create]), SuccessfulOnly = true }, 7, 10);
+        yield return new AuditLogQueryAck(log,
+        [
+            new AuditLogRecordResult(1, AuditLogRecord.Of(Noon, new AuditNotification(BacnetRecipient.OfAddress(0, [127, 0, 0, 1, 0xBA, 0xC0]), AuditOperation.Write, BacnetRecipient.OfDevice(Dev))
+            {
+                TargetObject = Ai1, TargetProperty = new PropertyReference(PropertyIdentifier.PresentValue), TargetPriority = 8, TargetValue = [BacnetValue.Real(22)],
+            })),
+            new AuditLogRecordResult(2, new AuditLogRecord(Noon, AuditLogDatumKind.TimeChange) { TimeChange = 3600 }),
+            new AuditLogRecordResult(3, new AuditLogRecord(Noon, AuditLogDatumKind.LogStatus) { LogStatus = new BacnetBitString([false, true, false]) }),
+        ], false);
+        yield return new AuditLogQueryAck(log, [], true);
         yield return new SubscribeCovPropertyMultipleError(ValueOutOfRange, Ai1, new PropertyReference(PropertyIdentifier.PresentValue), new BacnetError(ErrorClass.Object, ErrorCode.UnknownObject));
     }
 

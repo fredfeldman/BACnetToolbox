@@ -61,6 +61,49 @@ public sealed record AuditNotification(
 
     public BacnetError? Result { get; init; }
 
+    /// <summary>"write analog-value,1 present-value[2] @8 = 42.5 (was 21) on 1234 by 127.0.0.1…: failed property/write-access-denied".</summary>
+    public override string ToString()
+    {
+        var b = new System.Text.StringBuilder(BacnetNames.Of(Operation));
+        if (TargetObject is { } o)
+        {
+            b.Append(' ').Append(o);
+        }
+
+        if (TargetProperty is { } p)
+        {
+            b.Append(' ').Append(BacnetNames.Of(p.Property));
+            if (p.ArrayIndex is { } i)
+            {
+                b.Append('[').Append(i).Append(']');
+            }
+        }
+
+        if (TargetPriority is { } pr)
+        {
+            b.Append(" @").Append(pr);
+        }
+
+        if (TargetValue is { Count: > 0 } tv)
+        {
+            b.Append(" = ").Append(string.Join(", ", tv));
+        }
+
+        if (CurrentValue is { Count: > 0 } cv)
+        {
+            b.Append(" (now ").Append(string.Join(", ", cv)).Append(')');
+        }
+
+        b.Append(" on ").Append(TargetDevice).Append(" by ").Append(SourceDevice);
+        if (SourceComment is { } sc)
+        {
+            b.Append(" \"").Append(sc.Value).Append('"');
+        }
+
+        b.Append(Result is { } err ? $": failed {err}" : ": ok");
+        return b.ToString();
+    }
+
     public void Encode(BacnetWriter w)
     {
         SourceTimestamp?.EncodeContext(w, 0);
@@ -238,16 +281,164 @@ public sealed record AuditNotificationRequest(IReadOnlyList<AuditNotification> N
 }
 
 /// <summary>
-/// AuditLogQuery-Request [135 §13]. The query parameters (by-target [0] or by-source [1]) are
-/// kept as decoded tags until their layout is checked against the purchased standard.
+/// BACnetAuditLogQueryParameters [135-2020 §13.19]: by target [0] or by source [1]. Our reading of the standard: check
+/// against the purchased copy. An address goes in [1] (network and MAC, as in BACnetRecipient).
 /// </summary>
-public sealed record AuditLogQueryRequest(ObjectIdentifier AuditLog, BacnetValue.ConstructedValue QueryParameters, ulong? StartAtSequenceNumber, ushort RequestedCount) : IBacnetService<AuditLogQueryRequest>
+public abstract record AuditLogQueryParameters
+{
+    /// <summary>The operations to include (bit n = <see cref="AuditOperation"/> n); null for all.</summary>
+    public BacnetBitString? Operations { get; init; }
+
+    public bool SuccessfulOnly { get; init; }
+
+    internal abstract void Encode(BacnetWriter w);
+
+    internal static AuditLogQueryParameters Decode(BacnetReader r)
+    {
+        if (r.NextIsOpening(0))
+        {
+            r.ReadOpeningTag(0);
+            var device = r.ReadContextObjectId(0);
+            var address = r.NextIsOpening(1) ? BacnetRecipient.Decode(r) : null;
+            ObjectIdentifier? obj = r.NextIsContext(2) ? r.ReadContextObjectId(2) : null;
+            PropertyIdentifier? prop = r.NextIsContext(3) ? (PropertyIdentifier)r.ReadContextEnumerated(3) : null;
+            var at = r.AbsolutePosition;
+            var index = r.ReadOptionalContextUnsigned(4);
+            uint? arrayIndex = index is { } ix ? ix <= uint.MaxValue ? (uint)ix : throw new BacnetDecodeException(at, "array index exceeds 32 bits") : null;
+            byte? priority = null;
+            if (r.NextIsContext(5))
+            {
+                at = r.AbsolutePosition;
+                priority = ServiceHelpers.Priority(r.ReadContextUnsigned(5), at);
+            }
+
+            var ops = r.NextIsContext(6) ? r.ReadContextBitString(6) : null;
+            var successful = r.NextIsContext(7) && r.ReadContextBoolean(7);
+            r.ReadClosingTag(0);
+            return new AuditQueryByTarget(device) { Address = address, Object = obj, Property = prop, ArrayIndex = arrayIndex, Priority = priority, Operations = ops, SuccessfulOnly = successful };
+        }
+
+        if (r.NextIsOpening(1))
+        {
+            r.ReadOpeningTag(1);
+            var device = r.ReadContextObjectId(0);
+            var address = r.NextIsOpening(1) ? BacnetRecipient.Decode(r) : null;
+            ObjectIdentifier? obj = r.NextIsContext(2) ? r.ReadContextObjectId(2) : null;
+            var ops = r.NextIsContext(3) ? r.ReadContextBitString(3) : null;
+            var successful = r.NextIsContext(4) && r.ReadContextBoolean(4);
+            r.ReadClosingTag(1);
+            return new AuditQueryBySource(device) { Address = address, Object = obj, Operations = ops, SuccessfulOnly = successful };
+        }
+
+        throw new BacnetDecodeException(r.AbsolutePosition, "expected query parameters by-target [0] or by-source [1]");
+    }
+
+    /// <summary>Operations as a bit string with the given ones set.</summary>
+    public static BacnetBitString Flags(IEnumerable<AuditOperation> operations)
+    {
+        var bits = new bool[16];
+        foreach (var op in operations)
+        {
+            bits[(int)op] = true;
+        }
+
+        return new BacnetBitString(bits);
+    }
+
+    /// <summary>Whether <paramref name="operation"/> is selected (all are when there are no flags).</summary>
+    public bool Includes(AuditOperation operation) => Operations is not { } f || ((int)operation < f.Count && f[(int)operation]);
+
+    private protected static void WriteAddress(BacnetWriter w, BacnetRecipient? address)
+    {
+        if (address is { Device: null })
+        {
+            address.Encode(w);
+        }
+    }
+}
+
+/// <summary>Query by target [0]: the device acted on, and optionally an object, property, array index and priority.</summary>
+public sealed record AuditQueryByTarget(ObjectIdentifier Device) : AuditLogQueryParameters
+{
+    public BacnetRecipient? Address { get; init; }
+
+    public ObjectIdentifier? Object { get; init; }
+
+    public PropertyIdentifier? Property { get; init; }
+
+    public uint? ArrayIndex { get; init; }
+
+    public byte? Priority { get; init; }
+
+    internal override void Encode(BacnetWriter w)
+    {
+        w.WriteOpeningTag(0);
+        w.WriteContextObjectId(0, Device);
+        WriteAddress(w, Address);
+        if (Object is { } o)
+        {
+            w.WriteContextObjectId(2, o);
+        }
+
+        if (Property is { } p)
+        {
+            w.WriteContextEnumerated(3, (uint)p);
+            if (ArrayIndex is { } i)
+            {
+                w.WriteContextUnsigned(4, i);
+            }
+        }
+
+        if (Priority is { } pr)
+        {
+            w.WriteContextUnsigned(5, pr);
+        }
+
+        if (Operations is { } ops)
+        {
+            w.WriteContextBitString(6, ops);
+        }
+
+        w.WriteContextBoolean(7, SuccessfulOnly);
+        w.WriteClosingTag(0);
+    }
+}
+
+/// <summary>Query by source [1]: the device (or address) that asked for the change, and optionally its object.</summary>
+public sealed record AuditQueryBySource(ObjectIdentifier Device) : AuditLogQueryParameters
+{
+    public BacnetRecipient? Address { get; init; }
+
+    public ObjectIdentifier? Object { get; init; }
+
+    internal override void Encode(BacnetWriter w)
+    {
+        w.WriteOpeningTag(1);
+        w.WriteContextObjectId(0, Device);
+        WriteAddress(w, Address);
+        if (Object is { } o)
+        {
+            w.WriteContextObjectId(2, o);
+        }
+
+        if (Operations is { } ops)
+        {
+            w.WriteContextBitString(3, ops);
+        }
+
+        w.WriteContextBoolean(4, SuccessfulOnly);
+        w.WriteClosingTag(1);
+    }
+}
+
+/// <summary>AuditLogQuery-Request [135-2020 §13.19].</summary>
+public sealed record AuditLogQueryRequest(ObjectIdentifier AuditLog, AuditLogQueryParameters Query, ulong? StartAtSequenceNumber, ushort RequestedCount) : IBacnetService<AuditLogQueryRequest>
 {
     public void Encode(BacnetWriter w)
     {
         w.WriteContextObjectId(0, AuditLog);
         w.WriteOpeningTag(1);
-        w.WriteValue(QueryParameters);
+        Query.Encode(w);
         w.WriteClosingTag(1);
         if (StartAtSequenceNumber is { } n)
         {
@@ -261,34 +452,141 @@ public sealed record AuditLogQueryRequest(ObjectIdentifier AuditLog, BacnetValue
     {
         var log = r.ReadContextObjectId(0);
         r.ReadOpeningTag(1);
-        var at = r.AbsolutePosition;
-        if (r.ReadAnyValue() is not BacnetValue.ConstructedValue query)
-        {
-            throw new BacnetDecodeException(at, "expected query parameters by-target [0] or by-source [1]");
-        }
-
+        var query = AuditLogQueryParameters.Decode(r);
         r.ReadClosingTag(1);
         var start = r.ReadOptionalContextUnsigned(2);
-        at = r.AbsolutePosition;
+        var at = r.AbsolutePosition;
         return new AuditLogQueryRequest(log, query, start, ServiceHelpers.ReadUInt16(r.ReadContextUnsigned(3), at, "requested count"));
     }
 }
 
-/// <summary>
-/// AuditLogQuery-ACK [135 §13]. Each record is a sequence number [0] and a log record [1], kept
-/// as decoded tags.
-/// </summary>
-public sealed record AuditLogQueryAck(ObjectIdentifier AuditLog, IReadOnlyList<BacnetValue> Records, bool NoMoreItems) : IBacnetService<AuditLogQueryAck>
+/// <summary>The datum of an audit log record: log status [0], an audit notification [1] or a time change [2].</summary>
+public enum AuditLogDatumKind : byte
+{
+    LogStatus = 0,
+    Notification = 1,
+    TimeChange = 2,
+}
+
+/// <summary>BACnetAuditLogRecord: a timestamp [0] and a datum [1].</summary>
+public sealed record AuditLogRecord(BacnetDateTime Timestamp, AuditLogDatumKind Kind) : IBacnetCodec<AuditLogRecord>
+{
+    public BacnetBitString? LogStatus { get; init; }
+
+    public AuditNotification? Notification { get; init; }
+
+    /// <summary>Seconds the clock moved.</summary>
+    public float? TimeChange { get; init; }
+
+    public static AuditLogRecord Of(BacnetDateTime time, AuditNotification notification) => new(time, AuditLogDatumKind.Notification) { Notification = notification };
+
+    public override string ToString() => Kind switch
+    {
+        AuditLogDatumKind.Notification => $"{Timestamp}  {Notification}",
+        AuditLogDatumKind.TimeChange => $"{Timestamp}  time change {TimeChange?.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)} s",
+        _ => $"{Timestamp}  log status {LogStatus}",
+    };
+
+    public void Encode(BacnetWriter w)
+    {
+        Timestamp.EncodeContext(w, 0);
+        w.WriteOpeningTag(1);
+        switch (Kind)
+        {
+            case AuditLogDatumKind.LogStatus: w.WriteContextBitString(0, LogStatus!); break;
+            case AuditLogDatumKind.Notification:
+                w.WriteOpeningTag(1);
+                Notification!.Encode(w);
+                w.WriteClosingTag(1);
+                break;
+            case AuditLogDatumKind.TimeChange: w.WriteContextReal(2, TimeChange!.Value); break;
+            default: throw new InvalidOperationException($"audit log datum kind {Kind}");
+        }
+
+        w.WriteClosingTag(1);
+    }
+
+    public static AuditLogRecord Decode(BacnetReader r)
+    {
+        var ts = BacnetDateTime.DecodeContext(r, 0);
+        r.ReadOpeningTag(1);
+        AuditLogRecord record;
+        if (r.NextIsContext(0))
+        {
+            record = new(ts, AuditLogDatumKind.LogStatus) { LogStatus = r.ReadContextBitString(0) };
+        }
+        else if (r.NextIsOpening(1))
+        {
+            r.ReadOpeningTag(1);
+            record = Of(ts, AuditNotification.Decode(r));
+            r.ReadClosingTag(1);
+        }
+        else if (r.NextIsContext(2))
+        {
+            record = new(ts, AuditLogDatumKind.TimeChange) { TimeChange = r.ReadContextReal(2) };
+        }
+        else
+        {
+            throw new BacnetDecodeException(r.AbsolutePosition, "expected audit log datum [0] log-status, [1] audit-notification or [2] time-change");
+        }
+
+        r.ReadClosingTag(1);
+        return record;
+    }
+}
+
+/// <summary>One record of an AuditLogQuery-ACK: its sequence number [0] and the record [1].</summary>
+public sealed record AuditLogRecordResult(ulong SequenceNumber, AuditLogRecord Record) : IBacnetCodec<AuditLogRecordResult>
+{
+    public override string ToString() => $"#{SequenceNumber}  {Record}";
+
+    public void Encode(BacnetWriter w)
+    {
+        w.WriteContextUnsigned(0, SequenceNumber);
+        w.WriteOpeningTag(1);
+        Record.Encode(w);
+        w.WriteClosingTag(1);
+    }
+
+    public static AuditLogRecordResult Decode(BacnetReader r)
+    {
+        var seq = r.ReadContextUnsigned(0);
+        r.ReadOpeningTag(1);
+        var record = AuditLogRecord.Decode(r);
+        r.ReadClosingTag(1);
+        return new AuditLogRecordResult(seq, record);
+    }
+}
+
+/// <summary>AuditLogQuery-ACK [135-2020 §13.19]: the log [0], records [1] and no-more-items [2].</summary>
+public sealed record AuditLogQueryAck(ObjectIdentifier AuditLog, IReadOnlyList<AuditLogRecordResult> Records, bool NoMoreItems) : IBacnetService<AuditLogQueryAck>
 {
     public void Encode(BacnetWriter w)
     {
         w.WriteContextObjectId(0, AuditLog);
-        ServiceHelpers.WriteAbstract(w, 1, Records);
+        w.WriteOpeningTag(1);
+        foreach (var record in Records)
+        {
+            record.Encode(w);
+        }
+
+        w.WriteClosingTag(1);
         w.WriteContextBoolean(2, NoMoreItems);
     }
 
-    public static AuditLogQueryAck Decode(BacnetReader r) =>
-        new(r.ReadContextObjectId(0), ServiceHelpers.ReadAbstract(r, 1), r.ReadContextBoolean(2));
+    public static AuditLogQueryAck Decode(BacnetReader r)
+    {
+        var log = r.ReadContextObjectId(0);
+        r.ReadOpeningTag(1);
+        var records = new List<AuditLogRecordResult>();
+        while (!r.NextIsClosing(1))
+        {
+            records.Add(AuditLogRecordResult.Decode(r));
+        }
+
+        r.ReadClosingTag(1);
+        return new AuditLogQueryAck(log, records, r.ReadContextBoolean(2));
+    }
 
     public bool Equals(AuditLogQueryAck? other) =>
         other is not null && AuditLog == other.AuditLog && NoMoreItems == other.NoMoreItems && Records.SequenceEqual(other.Records);

@@ -91,9 +91,20 @@ public static class PropertyDatatypes
         [PropertyIdentifier.LogBuffer] = [ObjectType.TrendLog],
     };
 
+    /// <summary>Datatypes that hold only in one object type: an Audit Log's Log_Buffer holds BACnetAuditLogRecord.</summary>
+    private static readonly Dictionary<(PropertyIdentifier, ObjectType), PropertyDatatype> ByObjectType = new()
+    {
+        [(PropertyIdentifier.LogBuffer, ObjectType.AuditLog)] = PropertyDatatype.Of<AuditLogRecord>("BACnetAuditLogRecord", PropertyShape.List),
+    };
+
     /// <summary>The constructed datatype of <paramref name="property"/>, or null if it is primitive or not known.</summary>
     public static PropertyDatatype? Find(PropertyIdentifier property, ObjectType? objectType = null)
     {
+        if (objectType is { } t && ByObjectType.TryGetValue((property, t), out var specific))
+        {
+            return specific;
+        }
+
         if (!ByProperty.TryGetValue(property, out var type))
         {
             return null;

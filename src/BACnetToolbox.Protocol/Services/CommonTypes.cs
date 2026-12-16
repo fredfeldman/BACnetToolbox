@@ -185,7 +185,17 @@ public sealed record BacnetRecipient
 
     public override int GetHashCode() => HashCode.Combine(Device, Network);
 
-    public override string ToString() => Device?.ToString() ?? $"{Network}:{Convert.ToHexString(Mac ?? [])}";
+    /// <summary>The device, or the address: a 6-octet MAC is shown as B/IP (address:port), on network n as "n:address:port".</summary>
+    public override string ToString()
+    {
+        if (Device is { } d)
+        {
+            return d.ToString();
+        }
+
+        var mac = Mac is { Length: 6 } m ? $"{m[0]}.{m[1]}.{m[2]}.{m[3]}:{(m[4] << 8) | m[5]}" : Convert.ToHexString(Mac ?? []);
+        return Network is null or 0 ? mac : $"{Network}:{mac}";
+    }
 }
 
 /// <summary>BACnetRecipientProcess [135 §21].</summary>

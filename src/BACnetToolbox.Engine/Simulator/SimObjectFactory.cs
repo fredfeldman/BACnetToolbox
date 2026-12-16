@@ -14,7 +14,7 @@ public static class SimObjectFactory
         ObjectType.BinaryInput, ObjectType.BinaryOutput, ObjectType.BinaryValue,
         ObjectType.MultiStateInput, ObjectType.MultiStateOutput, ObjectType.MultiStateValue,
         ObjectType.TrendLog, ObjectType.Schedule, ObjectType.Calendar, ObjectType.File, ObjectType.NotificationClass,
-        ObjectType.EventEnrollment,
+        ObjectType.EventEnrollment, ObjectType.AuditLog,
     ];
 
     private static readonly BacnetValue NormalState = BacnetValue.Enumerated(0);
@@ -86,6 +86,19 @@ public static class SimObjectFactory
                 o.Computed(PropertyIdentifier.LogBuffer, () => [], required: true);
                 o.Computed(PropertyIdentifier.RecordCount, () => [BacnetValue.Unsigned((ulong)trend.Records.Count)], required: true);
                 o.Computed(PropertyIdentifier.TotalRecordCount, () => [BacnetValue.Unsigned(trend.TotalRecordCount)], required: true);
+                o.Writable(PropertyIdentifier.RecordCount);
+                break;
+
+            case ObjectType.AuditLog:
+                var audit = new SimAuditLog(1000);
+                o.Audit = audit;
+                o.Set(PropertyIdentifier.StatusFlags, NoFlags, required: true);
+                o.Set(PropertyIdentifier.EventState, NormalState, required: true);
+                o.Set(PropertyIdentifier.Enable, BacnetValue.Of(true), required: true, writable: true);
+                o.Set(PropertyIdentifier.BufferSize, BacnetValue.Unsigned(1000), required: true);
+                o.Computed(PropertyIdentifier.LogBuffer, () => [], required: true);
+                o.Computed(PropertyIdentifier.RecordCount, () => [BacnetValue.Unsigned((ulong)audit.Records.Count)], required: true);
+                o.Computed(PropertyIdentifier.TotalRecordCount, () => [BacnetValue.Unsigned(audit.TotalRecordCount)], required: true);
                 o.Writable(PropertyIdentifier.RecordCount);
                 break;
 
@@ -292,6 +305,7 @@ public static class SimObjectFactory
         ObjectType.MultiStateOutput => $"MSO-{id.Instance}",
         ObjectType.MultiStateValue => $"MSV-{id.Instance}",
         ObjectType.TrendLog => $"TL-{id.Instance}",
+        ObjectType.AuditLog => $"AL-{id.Instance}",
         ObjectType.Schedule => $"SCH-{id.Instance}",
         ObjectType.Calendar => $"CAL-{id.Instance}",
         ObjectType.File => $"FILE-{id.Instance}",

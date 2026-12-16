@@ -92,6 +92,9 @@ public sealed class SimObject
     /// <summary>Trend log buffer (Trend Log objects only).</summary>
     public SimTrendLog? Trend { get; set; }
 
+    /// <summary>Audit log buffer (Audit Log objects only).</summary>
+    public SimAuditLog? Audit { get; set; }
+
     /// <summary>Contents of a File object (File objects only).</summary>
     public SimFile? File { get; set; }
 

@@ -181,6 +181,16 @@ public sealed record SimProfile
             }
         }
 
+        // A trend log logs the analog input with its number; without one, the first object with a numeric or binary
+        // Present_Value in the profile (so "av:2,tl:1" logs analog-value 1, not a missing object).
+        var present = objects.Select(o => $"{o.Type}:{o.Instance}").ToHashSet(StringComparer.Ordinal);
+        string[] loggable = ["analog-input", "analog-value", "analog-output", "binary-input", "binary-value", "binary-output", "multi-state-input", "multi-state-value", "multi-state-output"];
+        var fallback = loggable.Select(t => $"{t}:1").FirstOrDefault(present.Contains);
+        foreach (var o in objects.Where(o => o.Logs is { } l && !present.Contains(l) && fallback is not null).ToList())
+        {
+            objects[objects.IndexOf(o)] = o with { Logs = fallback };
+        }
+
         return new SimProfile { Device = device, Objects = objects };
     }
 
