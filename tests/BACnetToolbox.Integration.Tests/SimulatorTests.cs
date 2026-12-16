@@ -185,7 +185,7 @@ public sealed class SimulatorTests
         Assert.Equal([BacnetValue.Real(5)], await rig.ReadAsync(Av1, PropertyIdentifier.PresentValue));
 
         // A service the device does not execute is rejected.
-        var reject = await Assert.ThrowsAsync<BacnetServiceException>(() => rig.Client.SendConfirmedAsync(rig.Address, ConfirmedService.CreateObject, new byte[] { 0x0E, 0x09, 0x02, 0x0F }));
+        var reject = await Assert.ThrowsAsync<BacnetServiceException>(() => rig.Client.SendConfirmedAsync(rig.Address, ConfirmedService.AddListElement, new byte[] { 0x0C, 0x00, 0x80, 0x00, 0x01, 0x19, 0x4C, 0x3E, 0x3F }));
         Assert.Equal(RejectReason.UnrecognizedService, reject.RejectReason);
     }
 

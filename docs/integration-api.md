@@ -45,9 +45,9 @@ The API follows the same rules as the window and the CLI.
 
   | Level | Allows | Start with |
   |-------|--------|------------|
-  | read (default) | status, networks, connect over B/IP, discover, read, decode, events | — |
-  | write | also WriteProperty, relinquish, COV subscriptions | `--allow-writes`, or "Read and write" on the API tab |
-  | device control | also DeviceCommunicationControl and ReinitializeDevice; each request must carry `"confirm": true` | `--allow-device-control` |
+  | read (default) | status, networks, connect over B/IP, discover, read, ReadRange, Who-Has, listening for Who-Am-I, decode, events | — |
+  | write | also WriteProperty, relinquish, COV subscriptions, CreateObject, and setting the clock of or sending a text message to one device | `--allow-writes`, or "Read and write" on the API tab |
+  | device control | also DeviceCommunicationControl, ReinitializeDevice, DeleteObject, You-Are, and every broadcast (the time or a text message to every device); each request must carry `"confirm": true` (`?confirm=true` on a DELETE) | `--allow-device-control` |
 
 - **The person at the app decides.** In the app, every write or device-control request opens the usual confirm
   dialog, unless you tick "Allow changes without asking (until the app closes)". If you refuse, the client gets 403.
@@ -115,10 +115,42 @@ All paths are under `/api/v1`. The OpenAPI document has the full schemas.
 | `DELETE /subscriptions/{id}` | Cancel one | write |
 | `POST /devices/{i}/communication-control` | `{ "state": "disable", "minutes": 5, "password", "confirm": true }` | device control |
 | `POST /devices/{i}/reinitialize` | `{ "state": "warmstart", "password", "confirm": true }` | device control |
+| `GET /devices/{i}/objects/{obj}/properties/{prop}/range` | ReadRange: whole list, or `?position=`, `?sequence=` or `?time=` with `&count=` (negative reads backwards); a trend log's records come one per item | read |
+| `POST /who-has` | Who-Has as a job: `{ "object": "av:1" }` or `{ "name": "Zone temp" }`, with `low`, `high`, `seconds`, `address` | read |
+| `POST /devices/{i}/time-sync` | TimeSynchronization: `{ "time": "2030-01-02T03:04:05", "utc": false }` (default now) | write |
+| `POST /devices/{i}/objects` | CreateObject: `{ "type": "analog-value", "instance", "name", "values": { "units": "degrees-celsius", "present-value": 21.5 } }`; 201 with the new object | write |
+| `POST /devices/{i}/text-message` | `{ "message", "urgent", "class": 3 or "text", "confirmed": true }` | write |
+| `DELETE /devices/{i}/objects/{obj}?confirm=true` | DeleteObject | device control |
+| `POST /time-sync` | The time to every device: `{ "time", "utc", "network", "confirm": true }` | device control |
+| `POST /text-message` | A text message to every device: `{ "message", "urgent", "class", "network", "confirm": true }` | device control |
+| `POST /who-am-i` | Listen for devices without an instance, as a job: `{ "seconds": 10 }`; nothing is sent | read |
+| `POST /you-are` | Give a device heard by `/who-am-i` its instance: `{ "serial", "instance", "confirm": true }`; refused if the instance already answers, then waits for the I-Am | device control |
 | `POST /decode` | Decode a frame: `{ "hex": "810a…" }` | read |
 | `GET /jobs`, `GET /jobs/{id}`, `DELETE /jobs/{id}` | Jobs | read |
 | `GET /events` | Server-Sent Events | read |
 | `POST /mcp`, `DELETE /mcp` | MCP for assistants | as the tool |
+
+### Managing devices
+
+Time sync, objects, text messages and new devices follow the same levels as the app's **Device** tab and `bactb`'s
+management commands (see the README). For example, at the write level:
+
+```powershell
+$h = @{ Authorization = "Bearer $env:BACTB_API_TOKEN" }
+$b = "http://127.0.0.1:47880/api/v1"
+Invoke-RestMethod "$b/devices/1234/objects" -Method Post -Headers $h -ContentType application/json `
+  -Body '{"type":"analog-value","name":"Spare setpoint","values":{"units":"degrees-celsius","present-value":21.5}}'
+Invoke-RestMethod "$b/devices/1234/objects/tl:1/properties/log-buffer/range?position=1&count=20" -Headers $h
+```
+
+- **Times** are ISO 8601. Without an offset a time is sent as written: local time, or UTC with `"utc": true`. With an
+  offset or `Z` it is converted first.
+- **Initial values** are an object by property name, or the CLI's text form `"units=degrees-celsius; pv=21.5"`.
+  Unit and state names work as in the CLI. The audit file shows them as sent.
+- **Broadcasts are separate routes.** `POST /time-sync` and `POST /text-message` reach every device (or one network
+  with `"network"`), so they need device control and `"confirm": true`. The per-device routes never broadcast.
+- **New devices.** `POST /who-am-i` only listens. It remembers each device by its serial number, which is what
+  `POST /you-are` takes. The answer's `answered` says whether the device sent I-Am with its new instance.
 
 ## Events
 
@@ -141,10 +173,10 @@ Assistants get the same operations as tools, with JSON schemas and hints:
 
 | Kind | Tools |
 |------|-------|
-| Read-only | `get_status`, `list_networks`, `discover`, `list_devices`, `get_device`, `list_objects`, `read_properties`, `read_property`, `decode_frame`, `get_job`, `list_subscriptions` |
+| Read-only | `get_status`, `list_networks`, `discover`, `list_devices`, `get_device`, `list_objects`, `read_properties`, `read_property`, `read_range`, `who_has`, `listen_who_am_i`, `decode_frame`, `get_job`, `list_subscriptions` |
 | Connection and jobs | `connect`, `disconnect`, `cancel_job` |
-| Write level | `write_property`, `relinquish`, `subscribe_cov`, `unsubscribe_cov` |
-| Device control | `device_communication_control`, `reinitialize_device` |
+| Write level | `write_property`, `relinquish`, `subscribe_cov`, `unsubscribe_cov`, `time_sync`, `create_object`, `send_text_message` |
+| Device control | `device_communication_control`, `reinitialize_device`, `delete_object`, `you_are`, `time_sync_all`, `send_text_message_all` |
 
 - **Same rules as any client.** Each tool runs the matching endpoint, so levels, `confirm`, the app's dialog and the
   audit file apply exactly as above. An assistant only sees the tools the level allows.

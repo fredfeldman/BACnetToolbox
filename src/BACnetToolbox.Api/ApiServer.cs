@@ -139,6 +139,7 @@ public sealed class ApiServer : IAsyncDisposable
         app.Use(server.CheckTokenAsync);
         ApiEndpoints.Map(app, server);
         ChangeEndpoints.Map(app, server);
+        ManageEndpoints.Map(app, server);
         McpServer.Map(app, server);
         server.Hook();
         try
@@ -318,7 +319,9 @@ public sealed class ApiServer : IAsyncDisposable
         if (level == ApiLevel.DeviceControl && !confirm)
         {
             Record(change, "refused: not confirmed");
-            throw new ApiException(StatusCodes.Status400BadRequest, "Device control needs \"confirm\": true in the body.");
+            throw new ApiException(StatusCodes.Status400BadRequest, HttpMethods.IsDelete(ctx.Request.Method)
+                ? "Device control needs ?confirm=true on the request."
+                : "Device control needs \"confirm\": true in the body.");
         }
 
         if (level > ApiLevel.Read && Options.Approve is { } approve && !await approve(change, ctx.RequestAborted).ConfigureAwait(false))
@@ -383,6 +386,9 @@ public sealed class ApiServer : IAsyncDisposable
 
     /// <summary>COV subscriptions made by API clients (the window's own watches are not theirs to list or cancel).</summary>
     internal System.Collections.Concurrent.ConcurrentDictionary<uint, BACnetToolbox.Engine.Explorer.CovWatch> Subscriptions { get; } = new();
+
+    /// <summary>Devices without an instance heard by POST /who-am-i, by serial number (for POST /you-are).</summary>
+    internal System.Collections.Concurrent.ConcurrentDictionary<string, BACnetToolbox.Engine.Explorer.UnconfiguredDevice> Unconfigured { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Every mapped route as "GET /api/v1/status" (for the OpenAPI check).</summary>
     public IReadOnlyList<string> Routes =>

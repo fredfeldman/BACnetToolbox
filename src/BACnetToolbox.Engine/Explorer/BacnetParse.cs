@@ -1,5 +1,6 @@
-using System.Globalization;
+﻿using System.Globalization;
 using BACnetToolbox.Protocol;
+using BACnetToolbox.Protocol.Services;
 
 namespace BACnetToolbox.Engine.Explorer;
 
@@ -127,6 +128,7 @@ public static class BacnetParse
             {
                 "active" => 1,
                 "inactive" => 0,
+                _ when property == PropertyIdentifier.Units && !uint.TryParse(text, NumberStyles.None, inv, out _) => (uint)ParseEnum<EngineeringUnits>(text),
                 _ => uint.Parse(text, inv),
             }),
             "date" => new BacnetValue.DateValue(BacnetDate.FromDate(DateOnly.Parse(text, inv))),
@@ -137,6 +139,40 @@ public static class BacnetParse
             _ => throw new FormatException($"Unknown value type '{type}'. Use one of: {string.Join(", ", ValueTypes)}."),
         };
     }
+
+    /// <summary>
+    /// Initial values for CreateObject: <c>PROPERTY=VALUE</c> items separated by <c>;</c> or new lines (a value
+    /// with a <c>;</c> in it cannot be given this way). Types follow the property as in <see cref="ParseValue"/>.
+    /// </summary>
+    public static IReadOnlyList<PropertyValue> ParsePropertyValues(string text, ObjectIdentifier target)
+    {
+        var values = new List<PropertyValue>();
+        foreach (var raw in text.Split([';', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var eq = raw.IndexOf('=', StringComparison.Ordinal);
+            if (eq <= 0)
+            {
+                throw new FormatException($"'{raw}': use PROPERTY=VALUE.");
+            }
+
+            var property = ParseProperty(raw[..eq].Trim());
+            var value = raw[(eq + 1)..].Trim();
+            if (value is ['"', .., '"'])
+            {
+                value = value[1..^1];
+            }
+
+            values.Add(new PropertyValue(property, null, [ParseValue(value, property == PropertyIdentifier.ObjectName ? "string" : null, target, property)]));
+        }
+
+        return values;
+    }
+
+    /// <summary>An object type alone: <c>analog-value</c>, <c>av</c> or <c>2</c> (not an object with an instance).</summary>
+    public static ObjectType ParseObjectType(string text) =>
+        text.Contains(':', StringComparison.Ordinal) || text.Contains(',', StringComparison.Ordinal)
+            ? throw new FormatException($"'{text}' is an object; give only its type (e.g. analog-value), and the instance separately.")
+            : ParseObject(text.Trim() + ":0").Type;
 
     private static string InferType(string text, ObjectIdentifier target, PropertyIdentifier property)
     {
@@ -164,6 +200,13 @@ public static class BacnetParse
             && target.Type is not (ObjectType.LargeAnalogValue or ObjectType.IntegerValue or ObjectType.PositiveIntegerValue))
         {
             return "real";
+        }
+
+        // Enumerated wherever they appear: a bare "62" must not go out as Unsigned.
+        if (property is PropertyIdentifier.Units or PropertyIdentifier.Polarity or PropertyIdentifier.Reliability or PropertyIdentifier.NotifyType
+            or PropertyIdentifier.EventState or PropertyIdentifier.ObjectType or PropertyIdentifier.SegmentationSupported)
+        {
+            return "enumerated";
         }
 
         if (property is PropertyIdentifier.OutOfService || text.Equals("true", StringComparison.OrdinalIgnoreCase) || text.Equals("false", StringComparison.OrdinalIgnoreCase))

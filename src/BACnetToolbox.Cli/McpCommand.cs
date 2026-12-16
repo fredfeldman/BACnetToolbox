@@ -24,10 +24,10 @@ internal static class McpCommand
         {
             Description = "Connect at start with the usual datalink options (-i, --bbmd, --ipv6, --mstp, --sc …). Without it, the assistant connects over B/IP with the connect tool.",
         };
-        var allowWrites = new Option<bool>("--allow-writes") { Description = "Offer write_property, relinquish and COV subscriptions." };
+        var allowWrites = new Option<bool>("--allow-writes") { Description = "Offer write_property, relinquish, COV subscriptions, create_object, time_sync and send_text_message (one device each)." };
         var allowControl = new Option<bool>("--allow-device-control")
         {
-            Description = "Also offer DeviceCommunicationControl and ReinitializeDevice (each call must carry confirm: true). Implies --allow-writes.",
+            Description = "Also offer DeviceCommunicationControl, ReinitializeDevice, delete_object, you_are and the broadcasts time_sync_all and send_text_message_all (each call must carry confirm: true). Implies --allow-writes.",
         };
         var audit = new Option<string?>("--audit")
         {

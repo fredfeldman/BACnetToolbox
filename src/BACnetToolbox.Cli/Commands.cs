@@ -31,7 +31,7 @@ internal static class Commands
     {
         var root = new RootCommand(
             "BACnet Tool Box command line: a BACnet client over B/IP, B/IPv6, MS/TP and BACnet/SC (discover, read, write, files, "
-            + "backup, COV, alarms), device simulators and emulation, compliance tests, test sequences and soak runs, inventories, "
+            + "backup, COV, alarms, time sync, who-has, create and delete objects, text messages, you-are, read-range), device simulators and emulation, compliance tests, test sequences and soak runs, inventories, "
             + "BBMD audits, and passive B/IP and MS/TP capture analysis, plus a frame decoder, calculators, a wiring guide and an "
             + "integration API for scripts and other software (serve) and AI assistants (mcp). "
             + "Nothing is written to a device without an explicit option. Exit codes: 0 ok, 1 device error or a failed check, "
@@ -74,6 +74,11 @@ internal static class Commands
         root.Add(AlarmCommands.Build());
 
         foreach (var c in FileCommands.Build())
+        {
+            root.Add(c);
+        }
+
+        foreach (var c in ManageCommands.Build())
         {
             root.Add(c);
         }

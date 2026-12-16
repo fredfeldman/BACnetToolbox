@@ -211,7 +211,7 @@ public sealed class ComplianceTests(ITestOutputHelper output)
           ReadProperty                 Initiate Execute
           ReadPropertyMultiple                  Execute
           WriteProperty                         Execute
-          CreateObject                          Execute   -- the simulator does not create objects
+          AddListElement                        Execute   -- the simulator does not add list elements
           Who-Is                       Initiate Execute
           I-Am                         Initiate
         }
@@ -256,7 +256,7 @@ public sealed class ComplianceTests(ITestOutputHelper output)
     {
         var c = EpicsReader.Parse(Epics, "test.tpi");
         Assert.Equal("PICS", c.Source);
-        Assert.Equal(new HashSet<int> { 12, 14, 15, 10, 34, 26 }, c.ServicesExecuted!.ToHashSet());
+        Assert.Equal(new HashSet<int> { 12, 14, 15, 8, 34, 26 }, c.ServicesExecuted!.ToHashSet());
         Assert.Equal(new HashSet<ObjectType> { ObjectType.AnalogInput, ObjectType.AnalogValue, ObjectType.Device }, c.ObjectTypes!.ToHashSet());
         Assert.Equal(999u, c.VendorId);
         Assert.Equal(1476u, c.MaxApdu);
@@ -273,7 +273,7 @@ public sealed class ComplianceTests(ITestOutputHelper output)
     {
         await using var rig = await StartAsync();
         var report = await CheckAsync(rig, new ComplianceOptions { Claims = [EpicsReader.Parse(Epics, "test.tpi")] });
-        Failed(report, "pics.services", "create-object");
+        Failed(report, "pics.services", "add-list-element");
         Failed(report, "pics.objects", "analog-value:77");
         Failed(report, "pics.names", "Wrong name");
         Assert.Equal(CheckStatus.Pass, Result(report, "pics.device").Status);

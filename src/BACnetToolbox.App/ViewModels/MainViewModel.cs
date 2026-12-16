@@ -54,6 +54,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         Testing = new TestingViewModel(this);
         Files = new FilesViewModel(this);
         Alarms = new AlarmsViewModel(this);
+        Manage = new ManageViewModel(this);
         Tools = new ToolsViewModel(this);
         Session.Log += Write;
         Session.DeviceHeard += OnIAm;
@@ -93,6 +94,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public TestingViewModel Testing { get; }
 
     public FilesViewModel Files { get; }
+
+    /// <summary>The device management tab.</summary>
+    public ManageViewModel Manage { get; }
 
     public AlarmsViewModel Alarms { get; }
 
@@ -361,6 +365,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             Testing.DeviceChanged(null);
             Files.DeviceChanged(null);
             Alarms.DeviceChanged(null);
+            Manage.DeviceChanged(null);
             IsConnected = false;
 
             // What the panels show came over this connection: clear them, so nothing from it is written back later.
@@ -472,6 +477,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             Testing.DeviceChanged(current);
             Files.DeviceChanged(current);
             Alarms.DeviceChanged(current);
+            Manage.DeviceChanged(current);
         }
 
         switch (value)
@@ -488,7 +494,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private Task OpenDeviceAsync(DeviceNode node) => RunAsync($"Read device {node.Device.Instance}", async () =>
     {
         // Picking the device to test (or to take files or alarms from) should not leave the testing, files or alarms tab.
-        if (SelectedTab is not (9 or 11 or 12))
+        if (SelectedTab is not (9 or 11 or 12 or 13))
         {
             SelectedTab = 0;
         }
@@ -502,6 +508,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                 Testing.DeviceChanged(node);
                 Files.DeviceChanged(node);
                 Alarms.DeviceChanged(node);
+                Manage.DeviceChanged(node);
             }
         }
 
@@ -510,6 +517,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             await LoadObjectsAsync(node);
         }
     });
+
+    /// <summary>Read the device's Object_List again (after CreateObject or DeleteObject) and redraw its branch of the map.</summary>
+    public Task ReloadObjectsAsync(DeviceNode node) => LoadObjectsAsync(node);
 
     private async Task LoadObjectsAsync(DeviceNode node)
     {
@@ -588,5 +598,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
 
         Alarms.Dispose();
+        Manage.Dispose();
     }
 }

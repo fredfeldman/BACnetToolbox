@@ -7,7 +7,8 @@ app (`BACnetToolBox.exe`) and a command line (`bactb`); both are built on the sa
 
 - **Client:** find devices and routers (Who-Is, Who-Is-Router-To-Network), browse objects and properties, read
   and write, COV subscriptions, schedules and calendars, trend logs, alarms and events, file transfer, backup and
-  restore. Over B/IP, B/IPv6, MS/TP (an RS-485 adapter, joining the token ring) and BACnet/SC (TLS 1.3 to a hub).
+  restore, and device management (clock sync, creating and deleting objects, Who-Has, text messages, giving new
+  devices an instance with You-Are, ReadRange). Over B/IP, B/IPv6, MS/TP (an RS-485 adapter, joining the token ring) and BACnet/SC (TLS 1.3 to a hub).
 - **Simulator and emulation:** simulated devices that answer like real ones, with fault injection (errors,
   rejects, aborts, delays, MS/TP faults). A real controller can be cloned to an editable profile and emulated.
 - **Passive analysis:** an MS/TP bus analyzer (token ring, timing, missed tokens, late replies, CRC errors) and a
@@ -78,16 +79,39 @@ interface), `-p` (UDP port), `--bbmd`, `-a` (device address, skipping Who-Is), `
 | 4 | A bug in `bactb` (set `BACTB_DEBUG=1` for details) |
 | 130 | Cancelled with Ctrl+C |
 
+### Device management
+
+| Command | Does | Changes the device |
+|---------|------|--------------------|
+| `bactb time-sync --device N` (or `--broadcast`, `--network N`) `[--utc] [--time T]` | TimeSynchronization / UTCTimeSynchronization | Yes: `--yes` |
+| `bactb who-has av:1` or `bactb who-has --name "Zone temp"` | Which devices have an object (Who-Has / I-Have) | No |
+| `bactb create-object N av [--instance I] [--name X] [--set units=degrees-celsius …]` | CreateObject with initial values | Yes: `--yes` |
+| `bactb delete-object N av:5` | DeleteObject | Yes: `--yes` |
+| `bactb text "message" --device N [--urgent] [--class C]` (or `--broadcast`) | Confirmed / UnconfirmedTextMessage | Yes: `--yes` |
+| `bactb who-am-i` | List devices without an instance that send Who-Am-I | No |
+| `bactb you-are SERIAL INSTANCE` | Give such a device its instance (You-Are), then check its I-Am | Yes: `--yes` |
+| `bactb read-range N tl:1 [--position P \| --sequence S \| --time T] [--count C]` | ReadRange of any list property | No |
+
+In the app, the **Device** tab does the same for the device selected in the network map: read and set its
+clock (or every device's, as a separate button), create and delete objects (the map's object list is read again
+after), Who-Has, text messages, listening for Who-Am-I and assigning an instance, and ReadRange. Every change asks
+first and is written to the log. Nothing is broadcast unless `--broadcast` or `--network` says so. The simulator answers all of these. With
+`--unconfigured --serial SN` it starts without an instance and sends Who-Am-I until a matching You-Are, and
+`--allow-delete-all` lets DeleteObject remove its profile's objects too (by default only objects made by
+CreateObject).
+
 ## Integration API
 
 An HTTP + JSON API for scripts, CI, other software and AI assistants (MCP): connect over B/IP, discover (as a job), read devices,
-objects and properties, decode frames, and follow events (Server-Sent Events). It is read only unless whoever
+objects and properties, read lists by range, find objects (Who-Has), hear new devices (Who-Am-I), decode frames, and
+follow events (Server-Sent Events). It is read only unless whoever
 starts it allows more:
 
 - **Write** (`--allow-writes`, or "Clients may" on the API tab): write properties, relinquish priorities, COV
-  subscriptions.
+  subscriptions, create objects, and set the clock of or send a text message to one device.
 - **Device control** (`--allow-device-control`): also DeviceCommunicationControl and ReinitializeDevice (cold or warm
-  start, activate changes). Each request must carry `"confirm": true`, and disabling communication needs minutes,
+  start, activate changes), delete objects, give a new device its instance (You-Are), and broadcast the time or a text
+  message to every device. Each request must carry `"confirm": true`, and disabling communication needs minutes,
   so the device comes back by itself.
 - In the app, each change is shown for you to allow or refuse, unless you tick "Allow changes without asking".
 - Every change a client asks for (allowed, refused or failed) goes to the log and an audit file of JSON lines:

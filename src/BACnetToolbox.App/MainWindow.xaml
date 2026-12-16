@@ -1557,6 +1557,130 @@
                         </Grid>
                     </DockPanel>
                 </TabItem>
+                <!-- 13: Device management (clock, create/delete objects, Who-Has, text messages, Who-Am-I / You-Are, ReadRange) -->
+                <TabItem Header="Device" DataContext="{Binding Manage}">
+                    <DockPanel>
+                        <Border DockPanel.Dock="Top" Background="White" BorderBrush="#D1D5DB" BorderThickness="1" Margin="3" Padding="6,4">
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="Stop" Command="{Binding StopCommand}" FontWeight="SemiBold" ToolTip="Stop listening or waiting for an answer." />
+                                <TextBlock Text="{Binding DeviceText}" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            </DockPanel>
+                        </Border>
+                        <TextBlock DockPanel.Dock="Top" Text="{Binding Status}" Margin="6,2" TextWrapping="Wrap" />
+                        <ScrollViewer DockPanel.Dock="Left" Width="560" VerticalScrollBarVisibility="Auto">
+                            <StackPanel>
+                                <GroupBox Header="Clock ([135 §16.7] TimeSynchronization, §16.8 UTCTimeSynchronization)" Padding="4" Margin="3,0">
+                                    <StackPanel>
+                                        <WrapPanel>
+                                            <Button Content="Read clock" Command="{Binding ReadClockCommand}" ToolTip="Read the selected device's Local_Date, Local_Time and UTC_Offset next to this PC's clock. Reads only." />
+                                            <Label Content="Time" />
+                                            <TextBox Text="{Binding TimeText, UpdateSourceTrigger=PropertyChanged}" Width="140" AutomationProperties.Name="Time to send" ToolTip="The time to send, e.g. 2026-12-16 08:00. Empty: this PC's clock at the moment of sending." />
+                                            <CheckBox Content="UTC" IsChecked="{Binding UseUtc}" VerticalAlignment="Center" Margin="3" ToolTip="Send UTCTimeSynchronization (the device applies its own UTC offset and daylight saving) instead of TimeSynchronization in local time." />
+                                        </WrapPanel>
+                                        <WrapPanel>
+                                            <Button Content="Set this device…" Command="{Binding SyncClockCommand}" ToolTip="Send the time to the selected device. Changes the device's clock; asks first." />
+                                            <Button Content="Set every device…" Command="{Binding SyncAllCommand}" ToolTip="Broadcast the time to every device that hears a global broadcast. Changes many devices' clocks; asks first." />
+                                        </WrapPanel>
+                                        <TextBlock Text="{Binding ClockText}" Margin="3,2" FontFamily="Consolas" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </GroupBox>
+                                <GroupBox Header="Objects ([135 §15.3] CreateObject, §15.4 DeleteObject, §16.9 Who-Has)" Padding="4" Margin="3,4,3,0">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <Label Content="Type" />
+                                        <WrapPanel Grid.Column="1">
+                                            <ComboBox ItemsSource="{x:Static vm:ManageViewModel.CommonTypes}" Text="{Binding CreateType, UpdateSourceTrigger=PropertyChanged}" IsEditable="True" Width="160" Margin="3" AutomationProperties.Name="Object type to create" ToolTip="Object type: a name, an abbreviation (av) or a number." />
+                                            <Label Content="Instance" />
+                                            <TextBox Text="{Binding CreateInstance, UpdateSourceTrigger=PropertyChanged}" Width="70" AutomationProperties.Name="Instance to create" ToolTip="Instance number. Empty: the device picks one." />
+                                        </WrapPanel>
+                                        <Label Grid.Row="1" Content="Name" />
+                                        <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding CreateName, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Name of the new object" ToolTip="Object_Name. Empty: the device's default." />
+                                        <Label Grid.Row="2" Content="Values" />
+                                        <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding CreateValues, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Initial values" ToolTip="Initial values: PROPERTY=VALUE separated by ;  e.g. units=degrees-celsius; description=Spare; present-value=21" />
+                                        <Button Grid.Row="3" Grid.Column="1" HorizontalAlignment="Left" Content="Create…" Command="{Binding CreateObjectCommand}" ToolTip="CreateObject in the selected device, then read its Object_List again. Changes the device; asks first." />
+                                        <Label Grid.Row="4" Content="Delete" />
+                                        <WrapPanel Grid.Row="4" Grid.Column="1">
+                                            <TextBox Text="{Binding DeleteTarget, UpdateSourceTrigger=PropertyChanged}" Width="160" AutomationProperties.Name="Object to delete" ToolTip="The object to delete, e.g. av:5." />
+                                            <Button Content="Delete…" Command="{Binding DeleteObjectCommand}" ToolTip="DeleteObject in the selected device. Changes the device and cannot be undone from here; asks first." />
+                                        </WrapPanel>
+                                        <Label Grid.Row="5" Content="Find" />
+                                        <WrapPanel Grid.Row="5" Grid.Column="1">
+                                            <TextBox Text="{Binding FindText, UpdateSourceTrigger=PropertyChanged}" Width="160" AutomationProperties.Name="Object to find" ToolTip="An object (av:1) or an Object_Name to look for on every device." />
+                                            <Button Content="Who-Has" Command="{Binding WhoHasCommand}" ToolTip="Broadcast Who-Has and list the devices that answer I-Have within 3 s. Reads only." />
+                                        </WrapPanel>
+                                    </Grid>
+                                </GroupBox>
+                                <GroupBox Header="Text message ([135 §16.5] ConfirmedTextMessage, §16.6 UnconfirmedTextMessage)" Padding="4" Margin="3,4,3,0">
+                                    <StackPanel>
+                                        <TextBox Text="{Binding MessageText, UpdateSourceTrigger=PropertyChanged}" Margin="3" AutomationProperties.Name="Message" ToolTip="The message." />
+                                        <WrapPanel>
+                                            <CheckBox Content="Urgent" IsChecked="{Binding Urgent}" VerticalAlignment="Center" Margin="3" />
+                                            <Label Content="Class" />
+                                            <TextBox Text="{Binding MessageClass, UpdateSourceTrigger=PropertyChanged}" Width="80" AutomationProperties.Name="Message class" ToolTip="Optional message class: a number, or text." />
+                                            <CheckBox Content="Every device (broadcast)" IsChecked="{Binding TextToAll}" VerticalAlignment="Center" Margin="3" ToolTip="Send an UnconfirmedTextMessage as a global broadcast instead of a ConfirmedTextMessage to the selected device." />
+                                            <Button Content="Send…" Command="{Binding SendTextCommand}" ToolTip="Send the message. It may show on an operator's screen; asks first." />
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </GroupBox>
+                                <GroupBox Header="New devices (135-2020 §16.11 Who-Am-I, §16.12 You-Are)" Padding="4" Margin="3,4,3,0">
+                                    <StackPanel>
+                                        <WrapPanel>
+                                            <Button Content="Listen" Command="{Binding ListenCommand}" ToolTip="List devices that send Who-Am-I because they have no device instance yet. Listens only." />
+                                            <Label Content="for" />
+                                            <TextBox Text="{Binding ListenSeconds, UpdateSourceTrigger=PropertyChanged}" Width="40" AutomationProperties.Name="Seconds to listen" />
+                                            <Label Content="s" />
+                                        </WrapPanel>
+                                        <DataGrid ItemsSource="{Binding Unconfigured}" SelectedItem="{Binding SelectedUnconfigured}" AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column" Height="90" Margin="3" AutomationProperties.Name="Devices without an instance">
+                                            <DataGrid.Columns>
+                                                <DataGridTextColumn Header="Address" Binding="{Binding Address}" />
+                                                <DataGridTextColumn Header="Vendor" Binding="{Binding Vendor}" />
+                                                <DataGridTextColumn Header="Model" Binding="{Binding Model}" />
+                                                <DataGridTextColumn Header="Serial number" Binding="{Binding Serial}" Width="*" />
+                                            </DataGrid.Columns>
+                                        </DataGrid>
+                                        <WrapPanel>
+                                            <Label Content="Device instance" />
+                                            <TextBox Text="{Binding AssignInstance, UpdateSourceTrigger=PropertyChanged}" Width="90" AutomationProperties.Name="Device instance to assign" ToolTip="The instance to give the selected device (refused if a device already answers with it)." />
+                                            <Button Content="Assign (You-Are)…" Command="{Binding AssignCommand}" ToolTip="Send You-Are with this instance to the selected device, then wait for its I-Am. Changes the device; asks first." />
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </GroupBox>
+                                <GroupBox Header="Read a list by range ([135 §15.8] ReadRange)" Padding="4" Margin="3,4,3,3">
+                                    <StackPanel>
+                                        <WrapPanel>
+                                            <Label Content="Object" />
+                                            <TextBox Text="{Binding RangeObject, UpdateSourceTrigger=PropertyChanged}" Width="120" AutomationProperties.Name="Object to read by range" />
+                                            <Label Content="Property" />
+                                            <TextBox Text="{Binding RangeProperty, UpdateSourceTrigger=PropertyChanged}" Width="110" AutomationProperties.Name="List property" />
+                                        </WrapPanel>
+                                        <WrapPanel>
+                                            <ComboBox ItemsSource="{x:Static vm:ManageViewModel.RangeModes}" SelectedItem="{Binding RangeMode}" Width="140" Margin="3" AutomationProperties.Name="Range" />
+                                            <Label Content="from" />
+                                            <TextBox Text="{Binding RangeFrom, UpdateSourceTrigger=PropertyChanged}" Width="130" AutomationProperties.Name="Range start" ToolTip="Position (1 = first), sequence number, or a time such as 2026-12-16 08:00." />
+                                            <Label Content="count" />
+                                            <TextBox Text="{Binding RangeCount, UpdateSourceTrigger=PropertyChanged}" Width="50" AutomationProperties.Name="Item count" ToolTip="Items to read; negative reads backwards from the start." />
+                                            <Button Content="Read" Command="{Binding ReadRangeCommand}" ToolTip="ReadRange on the selected device. Reads only." />
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </GroupBox>
+                            </StackPanel>
+                        </ScrollViewer>
+                        <GroupBox Header="Results" Margin="3">
+                            <ListBox ItemsSource="{Binding Results}" BorderThickness="0" FontFamily="Consolas" AutomationProperties.Name="Results" />
+                        </GroupBox>
+                    </DockPanel>
+                </TabItem>
                 <TabItem Header="API" DataContext="{Binding Api}">
                     <DockPanel>
                         <GroupBox DockPanel.Dock="Top" Header="Integration API: HTTP + JSON for scripts, CI, dashboards and assistants" Padding="4" Margin="3">

@@ -42,7 +42,7 @@ public sealed class McpServer
     private const string Instructions =
         "BACnet Tool Box: these tools act on a live BACnet network through this server's connection. "
         + "The server's level (get_status: read, write or device-control) decides what is allowed; it cannot be raised from here. "
-        + "Before any tool that changes a device (write_property, relinquish, subscribe_cov, device_communication_control, reinitialize_device), "
+        + "Before any tool that changes a device (write_property, relinquish, subscribe_cov, create_object, delete_object, time_sync, send_text_message, you_are, the *_all broadcasts, device_communication_control, reinitialize_device), "
         + "tell the person exactly what will change and wait for their OK; the person at the app may also be asked. "
         + "Device-control tools need confirm: true. connect needs an interface the person names (list_networks shows them); never guess one. "
         + "Objects are written like av:1 or analog-value,1; properties like present-value or pv.";

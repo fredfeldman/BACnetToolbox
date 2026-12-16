@@ -32,10 +32,10 @@ internal static class ServeCommand
         };
         var cert = new Option<string?>("--api-cert") { Description = "TLS certificate with its private key for a non-loopback --listen: .pfx/.p12, .pem with the .key next to it, or store:THUMBPRINT." };
         var certPassword = new Option<string?>("--api-cert-password") { Description = "Password of the .pfx. Default: the BACTB_API_CERT_PASSWORD environment variable." };
-        var allowWrites = new Option<bool>("--allow-writes") { Description = "Let clients write properties, relinquish priorities and make COV subscriptions." };
+        var allowWrites = new Option<bool>("--allow-writes") { Description = "Let clients write properties, relinquish priorities, make COV subscriptions, create objects, and set the clock of or send a text message to one device." };
         var allowControl = new Option<bool>("--allow-device-control")
         {
-            Description = "Also let clients send DeviceCommunicationControl and ReinitializeDevice (each request must carry \"confirm\": true). Implies --allow-writes.",
+            Description = "Also let clients send DeviceCommunicationControl and ReinitializeDevice, delete objects, assign instances (You-Are) and broadcast the time or a text message to every device (each request must carry \"confirm\": true). Implies --allow-writes.",
         };
         var audit = new Option<string?>("--audit")
         {

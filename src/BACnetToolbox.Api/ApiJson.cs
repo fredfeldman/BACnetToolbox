@@ -60,6 +60,39 @@ public sealed record ReinitializeRequest(string State, string? Password, bool Co
 
 public sealed record DoneView(uint Device, string Action);
 
+/// <summary>POST /devices/{instance}/time-sync and POST /time-sync. Time: ISO 8601; without an offset it is the time to send as it stands (local, or UTC with utc), default now.</summary>
+public sealed record TimeSyncRequest(string? Time, bool? Utc, ushort? Network = null, bool Confirm = false);
+
+/// <summary>A broadcast that was sent.</summary>
+public sealed record SentView(string To, string Action);
+
+/// <summary>POST /who-has: an object identifier or a name, an optional instance range, a directed address.</summary>
+public sealed record WhoHasRequest(string? Object, string? Name, uint? Low, uint? High, double? Seconds, string? Address);
+
+/// <summary>One I-Have.</summary>
+public sealed record FoundView(uint Device, string Address, string Object, string Name);
+
+/// <summary>POST /devices/{instance}/objects. Values: {"units": "degrees-celsius", "present-value": 21.5} or "units=…; pv=…".</summary>
+public sealed record CreateObjectRequest(string? Type, uint? Instance, string? Name, System.Text.Json.JsonElement Values);
+
+/// <summary>POST /devices/{instance}/text-message and POST /text-message. Class: a number or text.</summary>
+public sealed record TextMessageApiRequest(string? Message, bool? Urgent, System.Text.Json.JsonElement Class, bool? Confirmed, ushort? Network = null, bool Confirm = false);
+
+/// <summary>POST /who-am-i: how long to listen.</summary>
+public sealed record WhoAmIRequest(double? Seconds);
+
+/// <summary>A device without an instance, from its Who-Am-I.</summary>
+public sealed record UnconfiguredView(string Address, ushort VendorId, string Model, string Serial);
+
+/// <summary>POST /you-are: the serial number of a device heard by POST /who-am-i, and the instance to give it.</summary>
+public sealed record YouAreRequest(string? Serial, uint? Instance, bool Confirm);
+
+/// <summary>The answer to You-Are: whether the device answered I-Am with its new instance.</summary>
+public sealed record YouAreView(uint Instance, string Address, bool Answered, string? DeviceAddress);
+
+/// <summary>GET …/properties/{property}/range.</summary>
+public sealed record RangeView(string Object, string Property, uint ItemCount, uint? FirstSequence, bool FirstItem, bool LastItem, bool MoreItems, IReadOnlyList<ApiValue> Items);
+
 public sealed record CovView(uint Device, string Object, IReadOnlyList<PropertyView> Values, bool Confirmed, DateTime ReceivedUtc);
 
 /// <summary>POST /decode.</summary>

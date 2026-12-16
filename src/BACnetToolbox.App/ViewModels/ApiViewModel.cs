@@ -48,8 +48,8 @@ public sealed partial class ApiViewModel : ObservableObject
     public IReadOnlyList<ApiLevelChoice> LevelChoices { get; } =
     [
         new(ApiLevel.Read, "Read only"),
-        new(ApiLevel.Write, "Read and write (writes, relinquish, COV subscriptions)"),
-        new(ApiLevel.DeviceControl, "Read, write and device control (DCC, reinitialize)"),
+        new(ApiLevel.Write, "Read and write (writes, relinquish, COV, create objects, clock, text)"),
+        new(ApiLevel.DeviceControl, "Read, write and device control (DCC, reinitialize, delete objects, You-Are, broadcasts)"),
     ];
 
     [ObservableProperty]
@@ -128,7 +128,7 @@ public sealed partial class ApiViewModel : ObservableObject
 
         var level = SelectedLevel?.Level ?? ApiLevel.Read;
         if (level > ApiLevel.Read && !_main.Confirm("Let API clients change devices?",
-            $"Start the API at \"{SelectedLevel!.Display}\"?\n\nClients with the token can then {(level == ApiLevel.Write ? "write properties, relinquish priorities and subscribe to COV" : "write properties, subscribe to COV, and send DeviceCommunicationControl and ReinitializeDevice")} through this window's connection. "
+            $"Start the API at \"{SelectedLevel!.Display}\"?\n\nClients with the token can then {(level == ApiLevel.Write ? "write properties, relinquish priorities, subscribe to COV, create objects, and set the clock of or send a text message to one device" : "write properties, subscribe to COV, create and delete objects, assign device instances, broadcast the time or text messages, and send DeviceCommunicationControl and ReinitializeDevice")} through this window's connection. "
             + $"{(AllowWithoutAsking ? "You ticked \"Allow changes without asking\": they will NOT be confirmed here." : "Each change is shown here for you to allow or refuse.")}\n\nEvery change is written to {AuditFileFor(_main.ProjectPath)}."))
         {
             return;

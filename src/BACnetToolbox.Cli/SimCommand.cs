@@ -38,13 +38,19 @@ internal static class SimCommand
         {
             Description = "Answer Who-Is with an I-Am sent to the asker instead of a broadcast (as some devices do), so clients find it where broadcasts do not arrive: containers, CI on loopback.",
         };
+        var unconfigured = new Option<bool>("--unconfigured")
+        {
+            Description = "Start with no device instance (135-2020): send Who-Am-I every 5 s and take the instance from a You-Are that matches vendor, model and --serial.",
+        };
+        var serial = new Option<string?>("--serial") { Description = "Serial_Number (default SIM-0001); what Who-Am-I and You-Are match on." };
+        var allowDeleteAll = new Option<bool>("--allow-delete-all") { Description = "DeleteObject may delete any object but the Device object (default: only objects made by CreateObject)." };
         var duration = Durations.Until();
         var quiet = new Option<bool>("--quiet", "-q") { Description = "Do not log each fault, COV subscription and restart." };
         var project = new Option<string?>("--project", "--site") { Description = "Run a whole emulated site from its site.json (routers, networks, device profiles), headless." };
 
         var cmd = new Command("sim", "Run a simulated BACnet device (B/IP; MS/TP with --mstp, BACnet/IPv6 with --ipv6, BACnet/SC with --sc) with working priority arrays, COV, trend logs and fault injection. It answers on the network: do not run it on a live site without permission.")
         {
-            instance, name, objects, profile, save, fault, mstpFault, ipFault, iamMaxApdu, iamSegmentation, iamToAsker, maxApdu, segmentation, password, duration, quiet, project, EmulationCommands.AllowScripts, Connection.Slave,
+            instance, name, objects, profile, save, fault, mstpFault, ipFault, iamMaxApdu, iamSegmentation, iamToAsker, unconfigured, serial, allowDeleteAll, maxApdu, segmentation, password, duration, quiet, project, EmulationCommands.AllowScripts, Connection.Slave,
         };
         foreach (var o in Connection.Global)
         {
@@ -74,6 +80,9 @@ internal static class SimCommand
                 Segmentation = p.GetValue(segmentation) is { } seg ? BacnetParse.ParseEnum<Segmentation>(seg) : device.Segmentation,
                 Password = p.GetValue(password) ?? device.Password,
                 IAmToAsker = p.GetValue(iamToAsker) || device.IAmToAsker,
+                Unconfigured = p.GetValue(unconfigured) || device.Unconfigured,
+                SerialNumber = p.GetValue(serial) ?? device.SerialNumber,
+                AllowDeleteAll = p.GetValue(allowDeleteAll) || device.AllowDeleteAll,
             };
             spec = spec with
             {

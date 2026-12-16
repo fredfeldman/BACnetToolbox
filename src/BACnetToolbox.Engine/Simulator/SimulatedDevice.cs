@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using BACnetToolbox.Engine.Application;
 using BACnetToolbox.Engine.Network;
 using BACnetToolbox.Protocol;
@@ -58,6 +58,21 @@ public sealed record SimDeviceOptions
     /// </summary>
     public bool IAmToAsker { get; init; }
 
+    /// <summary>
+    /// No device instance yet (135-2020 §16.11): the Device object is 4194303, Who-Is gets no answer, and Who-Am-I is
+    /// sent every <see cref="WhoAmIInterval"/> until a You-Are with this vendor, model and serial number gives it
+    /// one.
+    /// </summary>
+    public bool Unconfigured { get; init; }
+
+    /// <summary>Serial_Number of the Device object, and what Who-Am-I / You-Are match on.</summary>
+    public string SerialNumber { get; init; } = "SIM-0001";
+
+    public TimeSpan WhoAmIInterval { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>DeleteObject may delete any object but the Device object, not only those made by CreateObject.</summary>
+    public bool AllowDeleteAll { get; init; }
+
     public int Seed { get; init; } = Environment.TickCount;
 }
 
@@ -75,7 +90,7 @@ public sealed partial class SimulatedDevice : IAsyncDisposable
         PropertyIdentifier.StateText, PropertyIdentifier.PropertyList, PropertyIdentifier.ConfigurationFiles,
     ];
 
-    private static readonly int[] ServicesExecuted = [0, 3, 4, 5, 6, 7, 12, 14, 15, 16, 17, 20, 26, 27, 32, 33, 34, 35, 36, 38, 39, 41];
+    private static readonly int[] ServicesExecuted = [0, 3, 4, 5, 6, 7, 10, 11, 12, 14, 15, 16, 17, 19, 20, 26, 27, 31, 32, 33, 34, 35, 36, 38, 39, 41, 48];
 
     private readonly Lock _gate = new();
     private readonly NetworkLayer _network;
@@ -113,7 +128,7 @@ public sealed partial class SimulatedDevice : IAsyncDisposable
 
         // A recorded device brings its own Device object (in its place in Object_List); otherwise build one.
         var supplied = list.FirstOrDefault(o => o.Type == ObjectType.Device);
-        Device = supplied ?? BuildDevice();
+        Device = supplied ?? BuildDevice(options.Unconfigured ? ObjectIdentifier.MaxInstance : options.Instance);
         if (supplied is null)
         {
             Add(Device);
@@ -158,7 +173,8 @@ public sealed partial class SimulatedDevice : IAsyncDisposable
 
     public NetworkLayer Network => _network;
 
-    public SimObject Device { get; }
+    /// <summary>The Device object (replaced when an unconfigured device is given its instance by You-Are).</summary>
+    public SimObject Device { get; private set; }
 
     public ObjectIdentifier Id => Device.Id;
 
@@ -256,7 +272,11 @@ public sealed partial class SimulatedDevice : IAsyncDisposable
     public async Task StartAsync(CancellationToken cancellationToken = default)
     {
         _ticker = Task.Run(() => TickLoopAsync(_stop.Token), CancellationToken.None);
-        if (Options.AnnounceOnStart)
+        if (IsUnconfigured)
+        {
+            _whoAmI = Task.Run(() => WhoAmILoopAsync(_stop.Token), CancellationToken.None);
+        }
+        else if (Options.AnnounceOnStart)
         {
             await SendIAmAsync(cancellationToken).ConfigureAwait(false);
         }
@@ -374,7 +394,7 @@ public sealed partial class SimulatedDevice : IAsyncDisposable
                 HeardIAm(e.Source, iam);
                 break;
 
-            case UnconfirmedService.WhoIs when ServiceCodec.Decode<WhoIs>(u.ServiceData).Value is { } whoIs
+            case UnconfirmedService.WhoIs when !IsUnconfigured && ServiceCodec.Decode<WhoIs>(u.ServiceData).Value is { } whoIs
                 && (whoIs.LowLimit is null || (Id.Instance >= whoIs.LowLimit && Id.Instance <= whoIs.HighLimit)):
                 _ = SendIAmAsync(CancellationToken.None, Options.IAmToAsker ? e.Source : null);
                 break;
@@ -385,7 +405,7 @@ public sealed partial class SimulatedDevice : IAsyncDisposable
                 if (match is not null)
                 {
                     var ihave = new IHave(Id, match.Id, BacnetCharacterString.Utf8(match.Name));
-                    _ = SendUnconfirmedAsync(BacnetAddress.GlobalBroadcast, UnconfirmedService.IHave, ServiceCodec.Encode(ihave));
+                    _ = SendUnconfirmedAsync(Options.IAmToAsker ? e.Source : BacnetAddress.GlobalBroadcast, UnconfirmedService.IHave, ServiceCodec.Encode(ihave));
                 }
 
                 break;
@@ -400,6 +420,14 @@ public sealed partial class SimulatedDevice : IAsyncDisposable
 
                 _clockOffset = set - DateTime.Now;
                 Log?.Invoke($"Clock set to {set:yyyy-MM-dd HH:mm:ss} by {e.Source}");
+                break;
+
+            case UnconfirmedService.UnconfirmedTextMessage when ServiceCodec.Decode<TextMessageRequest>(u.ServiceData).Value is { } text:
+                ReceivedText(e.Source, text, confirmed: false);
+                break;
+
+            case UnconfirmedService.YouAre when ServiceCodec.Decode<YouAre>(u.ServiceData).Value is { } youAre:
+                HeardYouAre(e.Source, youAre);
                 break;
         }
     }
@@ -575,6 +603,9 @@ public sealed partial class SimulatedDevice : IAsyncDisposable
         ConfirmedService.GetAlarmSummary => Decode<EmptyBody>(r, GetAlarmSummary),
         ConfirmedService.GetEventInformation => Decode<GetEventInformationRequest>(r, GetEventInformation),
         ConfirmedService.GetEnrollmentSummary => Decode<GetEnrollmentSummaryRequest>(r, GetEnrollmentSummary),
+        ConfirmedService.CreateObject => Decode<CreateObjectRequest>(r, CreateObject),
+        ConfirmedService.DeleteObject => Decode<ObjectIdentifierBody>(r, DeleteObject),
+        ConfirmedService.ConfirmedTextMessage => Decode<TextMessageRequest>(r, req => ReceivedText(r.Source, req, confirmed: true)),
         _ => new ServerReply.Reject(RejectReason.UnrecognizedService),
     };
 
@@ -1775,15 +1806,16 @@ public sealed partial class SimulatedDevice : IAsyncDisposable
 
     // ---- Device object --------------------------------------------------------------------------
 
-    private SimObject BuildDevice()
+    private SimObject BuildDevice(uint instance)
     {
         var o = Options;
-        var d = new SimObject(new ObjectIdentifier(ObjectType.Device, o.Instance), o.Name);
+        var d = new SimObject(new ObjectIdentifier(ObjectType.Device, instance), o.Name);
         d.Writable(PropertyIdentifier.ObjectName, PropertyIdentifier.Description, PropertyIdentifier.Location);
         d.Set(PropertyIdentifier.SystemStatus, BacnetValue.Enumerated(0), required: true);
         d.Set(PropertyIdentifier.VendorName, BacnetValue.String(o.VendorName), required: true);
         d.Set(PropertyIdentifier.VendorIdentifier, BacnetValue.Unsigned(o.VendorId), required: true);
         d.Set(PropertyIdentifier.ModelName, BacnetValue.String(o.ModelName), required: true);
+        d.Set(PropertyIdentifier.SerialNumber, BacnetValue.String(o.SerialNumber));
         d.Set(PropertyIdentifier.FirmwareRevision, BacnetValue.String(o.FirmwareRevision), required: true);
         d.Set(PropertyIdentifier.ApplicationSoftwareVersion, BacnetValue.String(o.ApplicationSoftwareVersion), required: true);
         d.Set(PropertyIdentifier.Location, BacnetValue.String(o.Location));
@@ -1822,6 +1854,11 @@ public sealed partial class SimulatedDevice : IAsyncDisposable
         if (_ticker is not null)
         {
             await _ticker.ConfigureAwait(false);
+        }
+
+        if (_whoAmI is not null)
+        {
+            await _whoAmI.ConfigureAwait(false);
         }
 
         _server.Dispose();

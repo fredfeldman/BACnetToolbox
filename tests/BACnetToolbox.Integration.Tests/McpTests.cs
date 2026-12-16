@@ -220,6 +220,53 @@ public sealed class McpTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Mcp_device_management_tools_follow_the_levels()
+    {
+        await StartAsync(ApiLevel.DeviceControl);
+        var session = (await PostAsync(Initialize(1, "test-assistant"))).Session!;
+        var names = ToolNames((await PostAsync("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""", session)).Body!.Value);
+        Assert.Subset(names.ToHashSet(), new HashSet<string> { "who_has", "read_range", "listen_who_am_i", "time_sync", "create_object", "send_text_message", "delete_object", "time_sync_all", "send_text_message_all", "you_are" });
+        Assert.False((await CallAsync(session, "discover", new { seconds = 0.5, address = $"127.0.0.1:{_simUdp}" })).Failed);
+
+        var (failed, text) = await CallAsync(session, "who_has", new { name = "AV-2", seconds = 0.5 });
+        Assert.False(failed, text);
+        Assert.Equal("analog-value,2", Assert.Single(JsonElement.Parse(text).GetProperty("result").EnumerateArray()).GetProperty("object").GetString());
+
+        (failed, text) = await CallAsync(session, "create_object", new { device = 4201, type = "analog-value", name = "From MCP", values = new Dictionary<string, object> { ["present-value"] = 12.5 } });
+        Assert.False(failed, text);
+        var id = JsonElement.Parse(text).GetProperty("id").GetString()!;
+        (failed, text) = await CallAsync(session, "read_property", new { device = 4201, @object = id, property = "present-value" });
+        Assert.Equal(12.5, JsonElement.Parse(text).GetProperty("values")[0].GetProperty("value").GetDouble());
+
+        (failed, text) = await CallAsync(session, "delete_object", new { device = 4201, @object = id });
+        Assert.True(failed);
+        Assert.Contains("confirm", text, StringComparison.Ordinal);
+        (failed, text) = await CallAsync(session, "delete_object", new { device = 4201, @object = id, confirm = true });
+        Assert.False(failed, text);
+        Assert.Empty(_sim.TextMessages);
+        (failed, text) = await CallAsync(session, "send_text_message", new { device = 4201, message = "Hello from MCP", @class = "test" });
+        Assert.False(failed, text);
+        Assert.Equal("Hello from MCP", Assert.Single(_sim.TextMessages).Message);
+        (failed, text) = await CallAsync(session, "read_range", new { device = 4201, @object = "av:1", property = "present-value" });
+        Assert.True(failed);
+    }
+
+    [Fact]
+    public async Task Mcp_read_level_offers_only_the_read_only_management_tools()
+    {
+        await StartAsync(ApiLevel.Read);
+        var session = (await PostAsync(Initialize(1, "test-assistant"))).Session!;
+        var names = ToolNames((await PostAsync("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""", session)).Body!.Value);
+        Assert.Contains("who_has", names);
+        Assert.Contains("read_range", names);
+        Assert.Contains("listen_who_am_i", names);
+        Assert.DoesNotContain("create_object", names);
+        Assert.DoesNotContain("time_sync", names);
+        Assert.DoesNotContain("delete_object", names);
+        Assert.DoesNotContain("you_are", names);
+    }
+
+    [Fact]
     public async Task Mcp_changes_need_the_level_and_the_person_at_the_app()
     {
         await StartAsync(ApiLevel.Write, withApprover: true);

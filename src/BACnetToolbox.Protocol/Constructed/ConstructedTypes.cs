@@ -1,4 +1,4 @@
-using BACnetToolbox.Protocol.Encoding;
+﻿using BACnetToolbox.Protocol.Encoding;
 using BACnetToolbox.Protocol.Services;
 
 namespace BACnetToolbox.Protocol.Constructed;
@@ -398,6 +398,21 @@ public enum LogDatumKind : byte
 /// </summary>
 public sealed record LogRecord(BacnetDateTime Timestamp, LogDatumKind Kind, BacnetValue? Value, BacnetError? Failure, IReadOnlyList<BacnetValue>? AnyValue, BacnetBitString? StatusFlags) : IBacnetCodec<LogRecord>
 {
+    /// <summary>"time  value", then "failure …", "log status …", "time change …" or "any …" as the datum is, and the status flags if any.</summary>
+    public override string ToString()
+    {
+        var datum = Kind switch
+        {
+            LogDatumKind.Failure => $"failure {Failure}",
+            LogDatumKind.LogStatus => $"log status {Value}",
+            LogDatumKind.TimeChange => $"time change {Value}",
+            LogDatumKind.AnyValue => $"any {string.Join(", ", AnyValue ?? [])}",
+            LogDatumKind.Null => "null",
+            _ => Value?.ToString() ?? "",
+        };
+        return StatusFlags is { } flags ? $"{Timestamp}  {datum}  flags {flags}" : $"{Timestamp}  {datum}";
+    }
+
     public void Encode(BacnetWriter w)
     {
         Timestamp.EncodeContext(w, 0);

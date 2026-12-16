@@ -165,6 +165,66 @@ internal static class McpTools
             Schema($$"""{"device":{{Device}},"state":{"type":"string","enum":["coldstart","warmstart","activate-changes"]},"password":{"type":"string","description":"The device's password, if it has one"},"confirm":{"type":"boolean","const":true,"description":"Must be true: the person agreed"} }""", "device", "state", "confirm"),
             a => new(HttpMethods.Post, $"{B}/devices/{a.UInt("device")}/reinitialize", QueryString.Empty,
                 Body(new JsonObject { ["state"] = a.String("state"), ["password"] = a.OptionalString("password"), ["confirm"] = a.Bool("confirm") ?? false }))),
+
+        new("who_has", "Find an object (Who-Has)",
+            "Asks which devices have an object, by identifier or by name (Who-Has), and listens for I-Have. Broadcast unless address is given. Waits for the result.",
+            ApiLevel.Read, true, false, true, true,
+            Schema("""{"object":{"type":"string","description":"Object identifier, e.g. av:1 (or give name)"},"name":{"type":"string","description":"Object name, exactly (or give object)"},"low":{"type":"integer","minimum":0,"maximum":4194303,"description":"Lowest device instance (with high)"},"high":{"type":"integer","minimum":0,"maximum":4194303,"description":"Highest device instance (with low)"},"seconds":{"type":"number","exclusiveMinimum":0,"maximum":60,"description":"How long to listen, default 3"},"address":{"type":"string","description":"Send the Who-Has to this address only instead of broadcasting"} }"""),
+            a => new(HttpMethods.Post, $"{B}/who-has", QueryString.Empty, Body(new JsonObject { ["object"] = a.OptionalString("object"), ["name"] = a.OptionalString("name"), ["low"] = a.Int("low"), ["high"] = a.Int("high"), ["seconds"] = a.Number("seconds"), ["address"] = a.OptionalString("address") }))),
+
+        new("read_range", "Read a list by range (ReadRange)",
+            "Reads a list property, usually a trend log's log-buffer, with ReadRange: the whole list, or count items from a position, a sequence number or a time (ISO 8601). A negative count reads backwards.",
+            ApiLevel.Read, true, false, true, true,
+            Schema($$"""{"device":{{Device}},"object":{{Object}},"property":{"type":"string","description":"List property, default log-buffer"},"position":{"type":"integer","minimum":1,"description":"Start at this position (1 = first)"},"sequence":{"type":"integer","minimum":0,"description":"Start at this sequence number"},"time":{"type":"string","description":"Start at this time, e.g. 2030-01-02T03:00:00"},"count":{"type":"integer","minimum":-32767,"maximum":32767,"description":"Items to read (with a start), default 100"},"index":{{Index}} }""", "device", "object"),
+            a => new(HttpMethods.Get, $"{B}/devices/{a.UInt("device")}/objects/{a.Segment("object")}/properties/{a.OptionalSegment("property") ?? "log-buffer"}/range", RangeQuery(a))),
+
+        new("listen_who_am_i", "Listen for new devices (Who-Am-I)",
+            "Listens for Who-Am-I from devices that have no instance yet; returns each one's address, vendor, model and serial number. Nothing is sent. Waits for the result.",
+            ApiLevel.Read, true, false, true, true,
+            Schema("""{"seconds":{"type":"number","exclusiveMinimum":0,"maximum":60,"description":"How long to listen, default 10"} }"""),
+            a => new(HttpMethods.Post, $"{B}/who-am-i", QueryString.Empty, Body(new JsonObject { ["seconds"] = a.Number("seconds") }))),
+
+        new("time_sync", "Set a device's clock",
+            "Sends TimeSynchronization (or UTCTimeSynchronization) to one device. time is ISO 8601 (default now); without an offset it is sent as written. Schedules, calendars and trend logs follow the clock: ask the person first.",
+            ApiLevel.Write, false, false, true, true,
+            Schema($$"""{"device":{{Device}},"time":{"type":"string","description":"e.g. 2030-01-02T03:04:05, default now"},"utc":{"type":"boolean","description":"Send UTCTimeSynchronization"} }""", "device"),
+            a => new(HttpMethods.Post, $"{B}/devices/{a.UInt("device")}/time-sync", QueryString.Empty, Body(new JsonObject { ["time"] = a.OptionalString("time"), ["utc"] = a.Bool("utc") }))),
+
+        new("create_object", "Create an object",
+            "Creates an object in a device (CreateObject): by type (the device picks the instance) or with an instance, with a name and initial values such as {\"units\": \"degrees-celsius\", \"present-value\": 21.5}. Returns the new object. Ask the person first.",
+            ApiLevel.Write, false, false, false, true,
+            Schema($$"""{"device":{{Device}},"type":{"type":"string","description":"Object type, e.g. analog-value, binary-value, multi-state-value"},"instance":{"type":"integer","minimum":0,"maximum":4194302,"description":"Instance; omit to let the device choose"},"name":{"type":"string","description":"Object name"},"values":{"type":"object","description":"Initial values by property name: number, text, true/false","additionalProperties":true} }""", "device", "type"),
+            a => new(HttpMethods.Post, $"{B}/devices/{a.UInt("device")}/objects", QueryString.Empty, Body(new JsonObject { ["type"] = a.String("type"), ["instance"] = a.Int("instance"), ["name"] = a.OptionalString("name"), ["values"] = a.Optional("values") }))),
+
+        new("send_text_message", "Send a text message",
+            "Sends a text message to one device (ConfirmedTextMessage, or unconfirmed with confirmed: false). It may show on an operator's screen: ask the person first.",
+            ApiLevel.Write, false, false, false, true,
+            Schema($$"""{"device":{{Device}},"message":{"type":"string"},"urgent":{"type":"boolean"},"class":{"type":["integer","string"],"description":"Message class: a number or text"},"confirmed":{"type":"boolean","description":"Default true"} }""", "device", "message"),
+            a => new(HttpMethods.Post, $"{B}/devices/{a.UInt("device")}/text-message", QueryString.Empty, Body(new JsonObject { ["message"] = a.String("message"), ["urgent"] = a.Bool("urgent"), ["class"] = a.Optional("class"), ["confirmed"] = a.Bool("confirmed") }))),
+
+        new("delete_object", "Delete an object",
+            "Deletes an object from a device (DeleteObject). It cannot be undone from here. Device control: ask the person first, then send confirm: true.",
+            ApiLevel.DeviceControl, false, true, true, true,
+            Schema($$"""{"device":{{Device}},"object":{{Object}},"confirm":{"type":"boolean","const":true,"description":"Must be true: the person agreed"} }""", "device", "object", "confirm"),
+            a => new(HttpMethods.Delete, $"{B}/devices/{a.UInt("device")}/objects/{a.Segment("object")}", QueryString.Create("confirm", a.Bool("confirm") == true ? "true" : "false"))),
+
+        new("time_sync_all", "Set every device's clock",
+            "Broadcasts TimeSynchronization (or UTC) to every device, or every device on one network. Device control: ask the person first, then send confirm: true.",
+            ApiLevel.DeviceControl, false, true, true, true,
+            Schema("""{"time":{"type":"string","description":"e.g. 2030-01-02T03:04:05, default now"},"utc":{"type":"boolean"},"network":{"type":"integer","minimum":1,"maximum":65534,"description":"Only this network; omit for a global broadcast"},"confirm":{"type":"boolean","const":true,"description":"Must be true: the person agreed"} }""", "confirm"),
+            a => new(HttpMethods.Post, $"{B}/time-sync", QueryString.Empty, Body(new JsonObject { ["time"] = a.OptionalString("time"), ["utc"] = a.Bool("utc"), ["network"] = a.Int("network"), ["confirm"] = a.Bool("confirm") ?? false }))),
+
+        new("send_text_message_all", "Text message to every device",
+            "Broadcasts an UnconfirmedTextMessage to every device, or every device on one network. Device control: ask the person first, then send confirm: true.",
+            ApiLevel.DeviceControl, false, false, false, true,
+            Schema("""{"message":{"type":"string"},"urgent":{"type":"boolean"},"class":{"type":["integer","string"],"description":"Message class: a number or text"},"network":{"type":"integer","minimum":1,"maximum":65534,"description":"Only this network; omit for a global broadcast"},"confirm":{"type":"boolean","const":true,"description":"Must be true: the person agreed"} }""", "message", "confirm"),
+            a => new(HttpMethods.Post, $"{B}/text-message", QueryString.Empty, Body(new JsonObject { ["message"] = a.String("message"), ["urgent"] = a.Bool("urgent"), ["class"] = a.Optional("class"), ["network"] = a.Int("network"), ["confirm"] = a.Bool("confirm") ?? false }))),
+
+        new("you_are", "Give a new device its instance (You-Are)",
+            "Sends You-Are to a device heard by listen_who_am_i (by its serial number), giving it a device instance; then waits for its I-Am. Refused if the instance already answers. Device control: ask the person first, then send confirm: true.",
+            ApiLevel.DeviceControl, false, true, false, true,
+            Schema("""{"serial":{"type":"string","description":"Serial number from listen_who_am_i"},"instance":{"type":"integer","minimum":0,"maximum":4194302},"confirm":{"type":"boolean","const":true,"description":"Must be true: the person agreed"} }""", "serial", "instance", "confirm"),
+            a => new(HttpMethods.Post, $"{B}/you-are", QueryString.Empty, Body(new JsonObject { ["serial"] = a.String("serial"), ["instance"] = a.UInt("instance"), ["confirm"] = a.Bool("confirm") ?? false }))),
     ];
 
     public static McpTool? Find(string name) => All.FirstOrDefault(t => t.Name == name);
@@ -208,12 +268,28 @@ internal static class McpTools
         return a.Int("index") is { } i ? query.Add("index", i.ToString(CultureInfo.InvariantCulture)) : query;
     }
 
+    private static QueryString RangeQuery(McpArgs a)
+    {
+        var query = QueryString.Empty;
+        foreach (var name in new[] { "position", "sequence", "count", "index" })
+        {
+            if (a.Int(name) is { } v)
+            {
+                query = query.Add(name, v.ToString(CultureInfo.InvariantCulture));
+            }
+        }
+
+        return a.OptionalString("time") is { } t ? query.Add("time", t) : query;
+    }
+
     private static QueryString IndexQuery(McpArgs a) => a.Int("index") is { } i ? QueryString.Create("index", i.ToString(CultureInfo.InvariantCulture)) : QueryString.Empty;
 }
 
 /// <summary>A tool's arguments, checked on the way in (wrong ones become the tool's error, for the assistant to fix).</summary>
 internal sealed class McpArgs(JsonObject args)
 {
+    public JsonNode? Optional(string name) => args[name]?.DeepClone();
+
     public JsonNode? Required(string name) => args.TryGetPropertyValue(name, out var v) ? v?.DeepClone() : throw new ArgumentException($"{name} is required.");
 
     public string String(string name) => OptionalString(name) ?? throw new ArgumentException($"{name} is required.");
