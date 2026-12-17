@@ -160,10 +160,30 @@ class Api:
     def unsubscribe(self, subscription_id: int) -> dict:
         return self.request("DELETE", f"subscriptions/{subscription_id}")
 
+    # -- alarms ----------------------------------------------------------------------------------------
+
+    def alarms(self, instance: int) -> list:
+        """GetEventInformation: objects with an active or unacknowledged event."""
+        return self.get(f"devices/{instance}/events")
+
+    def acknowledge(self, instance: int, obj: str, transition: Optional[str] = None, source: Optional[str] = None) -> dict:
+        """AcknowledgeAlarm (write level): the first unacknowledged transition unless one is named."""
+        return self.request("POST", f"devices/{instance}/objects/{_seg(obj)}/acknowledge", {"transition": transition, "source": source})
+
+    def recipients(self, instance: int, nc: str) -> list:
+        return self.get(f"devices/{instance}/notification-classes/{_seg(nc)}/recipients")
+
+    def add_recipient(self, instance: int, nc: str, confirmed: bool = False, process: Optional[int] = None) -> dict:
+        """Add this PC to a Recipient_List (write level); notifications arrive as 'event' events."""
+        return self.request("POST", f"devices/{instance}/notification-classes/{_seg(nc)}/recipients", {"confirmed": confirmed, "process": process})
+
+    def remove_recipient(self, instance: int, nc: str, process: Optional[int] = None) -> dict:
+        return self.request("DELETE", f"devices/{instance}/notification-classes/{_seg(nc)}/recipients", query={"process": process})
+
     # -- events ----------------------------------------------------------------------------------------
 
     def events(self, seconds: Optional[float] = None) -> Iterator[dict]:
-        """Server-Sent Events as dicts {id, type, timeUtc, data}: device, router, cov, connection, job, log.
+        """Server-Sent Events as dicts {id, type, timeUtc, data}: device, router, cov, event, audit, connection, job, log.
 
         Stops after `seconds` (checked when an event or the 15 s keep-alive arrives), or runs until you break.
         """

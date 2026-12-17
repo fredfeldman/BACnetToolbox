@@ -128,6 +128,14 @@ All paths are under `/api/v1`. The OpenAPI document has the full schemas.
 | `GET /devices/{i}/audit-logs` | The device's Audit Log objects | read |
 | `POST /devices/{i}/audit-logs/query` | AuditLogQuery: `{ "log": "al:1", "object", "property", "priority", "operations": ["write"], "successful": true, "start", "count": 100 }`, or by source with `"sourceDevice"` or `"sourceAddress"`; answers `records`, `complete` and `next` | read |
 | `POST /audit-notifications/listen` | Listen for audit notifications sent to this computer, as a job: `{ "seconds": 10 }`; each is also an `audit` event | read |
+| `GET /devices/{i}/events` | GetEventInformation: objects with an active or unacknowledged event | read |
+| `GET /devices/{i}/alarm-summary` | GetAlarmSummary (older devices) | read |
+| `POST /devices/{i}/enrollments` | GetEnrollmentSummary: `{ "acknowledgment": "not-acked", "state", "eventType", "priorityLow", "priorityHigh", "notificationClass", "recipientDevice" or "recipientAddress" with "process" }` | read |
+| `GET /devices/{i}/enrollments/{obj}` | An Event Enrollment's algorithm, monitored property, state and limits | read |
+| `POST /devices/{i}/objects/{obj}/acknowledge` | AcknowledgeAlarm: `{ "transition": "to-offnormal", "source": "night shift" }` (default the first unacknowledged, as the client's name) | write |
+| `GET /devices/{i}/notification-classes/{nc}/recipients` | A Notification Class's Recipient_List | read |
+| `POST /devices/{i}/notification-classes/{nc}/recipients` | Add this PC: `{ "confirmed": true, "process" }`; removed again on disconnect or when the API stops | write |
+| `DELETE /devices/{i}/notification-classes/{nc}/recipients[?process=]` | Remove this PC's entry for one process, or all of them | write |
 | `POST /decode` | Decode a frame: `{ "hex": "810a…" }` | read |
 | `GET /jobs`, `GET /jobs/{id}`, `DELETE /jobs/{id}` | Jobs | read |
 | `GET /events` | Server-Sent Events | read |
@@ -178,6 +186,36 @@ Invoke-RestMethod "$b/devices/1234/audit-logs/query" -Method Post -Headers $h -C
 - **Notifications.** `POST /audit-notifications/listen` hears audit notifications that devices send to this
   computer. Confirmed ones are acknowledged; nothing else is sent. Only one listen runs at a time.
 
+### Alarms and events
+
+The same as the app's **Alarms** tab. Reading what is in alarm needs only the read level; acknowledging and changing a
+Recipient_List need writes.
+
+```powershell
+Invoke-RestMethod "$b/devices/1234/events" -Headers $h
+Invoke-RestMethod "$b/devices/1234/notification-classes/nc:1/recipients" -Method Post -Headers $h `
+  -ContentType application/json -Body '{"confirmed":true}'
+Invoke-RestMethod "$b/devices/1234/objects/av:1/acknowledge" -Method Post -Headers $h `
+  -ContentType application/json -Body '{"source":"night shift"}'
+```
+
+- **Events.** Each object in `GET /events` (the route, not the stream) has its `state`, `notifyType`, the time and
+  priority of each transition (`transitions`) and the ones still `unacknowledged`. Devices that do not support
+  GetEventInformation may answer `alarm-summary`.
+- **Notifications** reach this computer once it is in a Notification Class's Recipient_List. The session listens
+  for them all the time it is connected, acknowledges confirmed ones at the protocol level (that is not
+  AcknowledgeAlarm) and passes each on as an `event` event. The app's Alarms tab and the API share that one
+  listener, so each notification is seen by both.
+- **Recipient_List entries.** `POST …/recipients` adds this PC for every day and every transition, with a process id
+  of the API's own, so it does not clash with the Alarms tab's entry. The session removes the entries it added when
+  it disconnects or the API stops; if that fails (the device is gone) the log says so and you remove them by hand.
+  `DELETE` without `process` removes every entry for this PC, including ones added by the app or someone else from
+  this PC.
+- **Acknowledging** uses the transition's own time stamp from the device, as the standard requires, and records
+  `source` in the device and the audit file. 409 means there is nothing to acknowledge, or the object has made a
+  newer transition since: read the events again. The device then tells its recipients with an `event` whose
+  `notifyType` is `ack-notification`; it has no `fromState`.
+
 ## Events
 
 `GET /events` is a Server-Sent Events stream. Each event looks like this:
@@ -188,7 +226,9 @@ event: cov
 data: {"id":42,"type":"cov","timeUtc":"…","data":{"device":1234,"object":"analog-input,1","values":[…]}}
 ```
 
-- **Event types:** `device` and `router` (heard), `cov` (notifications for subscriptions), `audit` (audit
+- **Event types:** `device` and `router` (heard), `cov` (notifications for subscriptions), `event` (event notifications sent to this computer: `device`, `object`,
+`eventType`, `fromState`, `toState`, `notifyType`, `priority`, `ackRequired`, `timeStamp`, `message`, `confirmed`),
+`audit` (audit
   notifications heard while `POST /audit-notifications/listen` runs), `connection` (connected, disconnected or lost), `job`
   (progress and results) and `log` (the session's log lines).
 - **Keep-alive:** a comment line every 15 s keeps proxies from closing the stream.
@@ -200,9 +240,9 @@ Assistants get the same operations as tools, with JSON schemas and hints:
 
 | Kind | Tools |
 |------|-------|
-| Read-only | `get_status`, `list_networks`, `discover`, `list_devices`, `get_device`, `list_objects`, `read_properties`, `read_property`, `read_range`, `who_has`, `listen_who_am_i`, `list_audit_logs`, `query_audit_log`, `listen_audit_notifications`, `decode_frame`, `get_job`, `list_subscriptions` |
+| Read-only | `get_status`, `list_networks`, `discover`, `list_devices`, `get_device`, `list_objects`, `read_properties`, `read_property`, `read_range`, `who_has`, `listen_who_am_i`, `list_audit_logs`, `query_audit_log`, `listen_audit_notifications`, `get_events`, `get_alarm_summary`, `list_enrollments`, `get_enrollment`, `list_recipients`, `decode_frame`, `get_job`, `list_subscriptions` |
 | Connection and jobs | `connect`, `disconnect`, `cancel_job` |
-| Write level | `write_property`, `relinquish`, `subscribe_cov`, `unsubscribe_cov`, `time_sync`, `create_object`, `send_text_message` |
+| Write level | `write_property`, `relinquish`, `subscribe_cov`, `unsubscribe_cov`, `time_sync`, `create_object`, `send_text_message`, `acknowledge_alarm`, `add_recipient`, `remove_recipient` |
 | Device control | `device_communication_control`, `reinitialize_device`, `delete_object`, `you_are`, `time_sync_all`, `send_text_message_all` |
 
 - **Same rules as any client.** Each tool runs the matching endpoint, so levels, `confirm`, the app's dialog and the
@@ -235,6 +275,7 @@ these scripts:
 | `discover_and_read.py` | Finds devices and prints their objects and present values | read |
 | `write_and_relinquish.py` | Commands a value at a priority, reads it back, relinquishes | write |
 | `watch_cov.py` | Subscribes to COV and prints notifications from the event stream | write |
+| `follow_alarms.py` | Adds this PC to a Notification Class, prints its alarms as they come and can acknowledge them | write |
 | `ci_check.py` | Device checks for CI, with JUnit XML | read (write for the command check) |
 
 They read `BACTB_API_URL` (default `http://127.0.0.1:47880/api/v1/`) and `BACTB_API_TOKEN`.

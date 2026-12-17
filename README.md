@@ -125,12 +125,14 @@ failed), clock changes, and audit notifications other devices send it, and answe
 ## Integration API
 
 An HTTP + JSON API for scripts, CI, other software and AI assistants (MCP): connect over B/IP, discover (as a job), read devices,
-objects and properties, read lists by range, find objects (Who-Has), hear new devices (Who-Am-I), decode frames, and
-follow events (Server-Sent Events). It is read only unless whoever
+objects and properties, read lists by range, find objects (Who-Has), hear new devices (Who-Am-I), read alarms and
+event enrollments, decode frames, and follow events (Server-Sent Events), including event notifications sent to this
+computer. It is read only unless whoever
 starts it allows more:
 
 - **Write** (`--allow-writes`, or "Clients may" on the API tab): write properties, relinquish priorities, COV
-  subscriptions, create objects, and set the clock of or send a text message to one device.
+  subscriptions, create objects, set the clock of or send a text message to one device, acknowledge alarms, and add
+  or remove this PC in a Notification Class's Recipient_List (entries it adds go again when it disconnects or stops).
 - **Device control** (`--allow-device-control`): also DeviceCommunicationControl and ReinitializeDevice (cold or warm
   start, activate changes), delete objects, give a new device its instance (You-Are), and broadcast the time or a text
   message to every device. Each request must carry `"confirm": true`, and disabling communication needs minutes,
@@ -194,7 +196,7 @@ app's confirm dialog and the audit file. Device-control tools need `confirm: tru
 
 The full guide (safety rules, values and errors, every endpoint, events, MCP, troubleshooting) is
 [docs/integration-api.md](docs/integration-api.md). [examples/python](examples/python) has a standard-library client
-and scripts (discover and read, write and relinquish, watch COV, a CI check with JUnit output), and
+and scripts (discover and read, write and relinquish, watch COV, follow and acknowledge alarms, a CI check with JUnit output), and
 [examples/ci](examples/ci) runs that check against `bactb sim --iam-to-asker` and `bactb serve` on loopback, with a
 GitHub Actions workflow to copy.
 
