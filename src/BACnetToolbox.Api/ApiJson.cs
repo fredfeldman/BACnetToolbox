@@ -241,3 +241,29 @@ public sealed record RecipientView(string Recipient, uint? Device, uint Process,
 
 /// <summary>Entries removed from a Recipient_List.</summary>
 public sealed record RemovedView(uint Device, string NotificationClass, int Removed);
+
+/// <summary>A schedule: present value, default, effective period, the value type, the week (Monday first) and the exceptions.</summary>
+public sealed record ScheduleView(string Object, ApiValue? PresentValue, ApiValue? Default, PeriodView? EffectivePeriod, string ValueType, IReadOnlyList<DayView>? Weekly, IReadOnlyList<ExceptionView>? Exceptions);
+
+public sealed record PeriodView(string From, string To);
+
+public sealed record DayView(string Day, IReadOnlyList<TimeValueView> Entries);
+
+public sealed record TimeValueView(string Time, ApiValue Value);
+
+/// <summary>An exception: when (a date, a range, a week-n-day pattern or a calendar), its priority and its times.</summary>
+public sealed record ExceptionView(string? Date, string? From, string? To, WeekNDayView? WeekNDay, string? Calendar, int Priority, IReadOnlyList<TimeValueView> Entries, string When);
+
+/// <summary>Month (13 odd, 14 even, 255 any), week of the month (1–5, 6 the last 7 days, 255 any), day (1 Monday … 7, 255 any).</summary>
+public sealed record WeekNDayView(int Month, int Week, int Day);
+
+/// <summary>One Date_List entry: a date, a range or a week-n-day pattern; text as BACnet writes it.</summary>
+public sealed record DateEntryView(string? Date, string? From, string? To, WeekNDayView? WeekNDay, string Text);
+
+public sealed record CalendarView(string Object, bool? PresentValue, IReadOnlyList<DateEntryView> Dates);
+
+/// <summary>Trend log records, oldest first.</summary>
+public sealed record TrendView(string Object, int Count, IReadOnlyList<TrendRecordView> Records);
+
+/// <summary>One record: sequence number (when the device gives one), the device's time stamp, the kind of datum, the value, flags (in alarm, fault, overridden, out of service).</summary>
+public sealed record TrendRecordView(ulong? Sequence, string Time, string Kind, ApiValue? Value, string Text, string? StatusFlags);

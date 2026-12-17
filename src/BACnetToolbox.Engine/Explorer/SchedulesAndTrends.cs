@@ -81,9 +81,10 @@ public sealed class SchedulesAndTrends(BacnetClient client)
 
     /// <summary>
     /// Download a Trend Log's buffer, oldest first, in chunks by ReadRange (by position). Devices without
-    /// ReadRange are read with ReadProperty of Log_Buffer instead.
+    /// ReadRange are read with ReadProperty of Log_Buffer instead. With <paramref name="newest"/> the last
+    /// <paramref name="maxRecords"/> are read (still oldest first), when the log says its Record_Count.
     /// </summary>
-    public async Task<IReadOnlyList<TrendRecord>> ReadTrendLogAsync(BacnetAddress address, ObjectIdentifier log, int maxRecords = 100_000, IProgress<(int Done, int Total)>? progress = null, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<TrendRecord>> ReadTrendLogAsync(BacnetAddress address, ObjectIdentifier log, int maxRecords = 100_000, IProgress<(int Done, int Total)>? progress = null, bool newest = false, CancellationToken cancellationToken = default)
     {
         var count = 0;
         try
@@ -103,6 +104,12 @@ public sealed class SchedulesAndTrends(BacnetClient client)
         var chunk = peer.Segmentation is Segmentation.SegmentedBoth or Segmentation.SegmentedTransmit ? 200 : Math.Clamp((peer.MaxApdu - 30) / 22, 1, 200);
         var records = new List<TrendRecord>();
         uint position = 1;
+        var skipped = 0;
+        if (newest && count > maxRecords)
+        {
+            skipped = count - maxRecords;
+            position = (uint)skipped + 1;
+        }
         try
         {
             while (records.Count < maxRecords)
@@ -110,9 +117,9 @@ public sealed class SchedulesAndTrends(BacnetClient client)
                 // Never ask past Record_Count: some devices (YABE's DemoServer among them) fail the whole
                 // request instead of returning the records they have.
                 var want = Math.Min(chunk, maxRecords - records.Count);
-                if (count > records.Count)
+                if (count > skipped + records.Count)
                 {
-                    want = Math.Min(want, count - records.Count);
+                    want = Math.Min(want, count - skipped - records.Count);
                 }
 
                 var request = new ReadRangeRequest(log, PropertyIdentifier.LogBuffer, null, new ReadRangeRequest.RangeSpec(ReadRangeRequest.RangeKind.ByPosition, position, null, want));
@@ -123,7 +130,7 @@ public sealed class SchedulesAndTrends(BacnetClient client)
                     records.Add(new TrendRecord(ack.FirstSequenceNumber is { } first ? first + (ulong)i : null, items[i]));
                 }
 
-                progress?.Report((records.Count, Math.Max(count, records.Count)));
+                progress?.Report((records.Count, Math.Max(count - skipped, records.Count)));
                 var moreItems = ack.ResultFlags.Count > 2 && ack.ResultFlags[2];
                 if (ack.ItemCount == 0 || !moreItems)
                 {
@@ -138,7 +145,8 @@ public sealed class SchedulesAndTrends(BacnetClient client)
         catch (BacnetServiceException ex) when (ex.RejectReason is RejectReason.UnrecognizedService || ex.BasicError?.Code is ErrorCode.ServiceRequestDenied)
         {
             var all = await client.ReadPropertyAsync(address, log, PropertyIdentifier.LogBuffer, null, cancellationToken).ConfigureAwait(false);
-            return [.. DecodeRecords(log, all).Take(maxRecords).Select(r => new TrendRecord(null, r))];
+            var decoded = DecodeRecords(log, all);
+            return [.. (newest ? decoded.TakeLast(maxRecords) : decoded.Take(maxRecords)).Select(r => new TrendRecord(null, r))];
         }
     }
 

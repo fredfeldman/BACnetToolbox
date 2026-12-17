@@ -247,6 +247,24 @@ internal static class McpTools
             Schema($$"""{"device":{{Device}},"object":{"type":"string","description":"The Event Enrollment, e.g. ee:1"} }""", "device", "object"),
             a => new(HttpMethods.Get, $"{B}/devices/{a.UInt("device")}/enrollments/{a.Segment("object")}", QueryString.Empty)),
 
+        new("get_schedule", "Read a schedule",
+            "A Schedule object's weekly schedule (Monday first: times and values), exceptions (date, range, week-n-day or calendar, priority, times), default, effective period, present value and value type.",
+            ApiLevel.Read, true, false, true, true,
+            Schema($$"""{"device":{{Device}},"object":{"type":"string","description":"The Schedule, e.g. sch:1"} }""", "device", "object"),
+            a => new(HttpMethods.Get, $"{B}/devices/{a.UInt("device")}/schedules/{a.Segment("object")}", QueryString.Empty)),
+
+        new("get_calendar", "Read a calendar",
+            "A Calendar object's dates (single dates, ranges and week-n-day patterns) and whether today is one of them.",
+            ApiLevel.Read, true, false, true, true,
+            Schema($$"""{"device":{{Device}},"object":{"type":"string","description":"The Calendar, e.g. cal:1"} }""", "device", "object"),
+            a => new(HttpMethods.Get, $"{B}/devices/{a.UInt("device")}/calendars/{a.Segment("object")}", QueryString.Empty)),
+
+        new("get_trend_log", "Read trend log records",
+            "Records from a Trend Log's buffer, oldest first: time stamp (the device's local time), value, status flags. Use newest=true for the latest ones; keep count small unless the person needs more.",
+            ApiLevel.Read, true, false, true, true,
+            Schema($$"""{"device":{{Device}},"object":{"type":"string","description":"The Trend Log, e.g. tl:1"},"count":{"type":"integer","minimum":1,"maximum":100000,"description":"Default 1000"},"newest":{"type":"boolean","description":"The last count records instead of the first"},"format":{"type":"string","enum":["json","csv"]} }""", "device", "object"),
+            a => new(HttpMethods.Get, $"{B}/devices/{a.UInt("device")}/trend-logs/{a.Segment("object")}/records", Query(("count", a.Int("count")?.ToString(CultureInfo.InvariantCulture)), ("newest", a.Bool("newest") is { } n ? (n ? "true" : "false") : null), ("format", a.OptionalString("format"))))),
+
         new("acknowledge_alarm", "Acknowledge an alarm",
             "Acknowledges an object's event transition (AcknowledgeAlarm) with the time stamp the device reports: the first unacknowledged one, or the one named. The device records who acknowledged it and tells its other recipients, so ask the person first.",
             ApiLevel.Write, false, false, false, true,
@@ -351,6 +369,10 @@ internal static class McpTools
 
         return body.ToJsonString(McpServer.Plain);
     }
+
+    /// <summary>A query string of the given pairs, leaving out unset (null) values.</summary>
+    private static QueryString Query(params (string Name, string? Value)[] pairs) =>
+        pairs.Where(p => p.Value is not null).Aggregate(QueryString.Empty, (q, p) => q.Add(p.Name, p.Value!));
 
     private static QueryString RelinquishQuery(McpArgs a)
     {
