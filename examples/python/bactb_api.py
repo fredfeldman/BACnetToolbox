@@ -180,6 +180,36 @@ class Api:
     def remove_recipient(self, instance: int, nc: str, process: Optional[int] = None) -> dict:
         return self.request("DELETE", f"devices/{instance}/notification-classes/{_seg(nc)}/recipients", query={"process": process})
 
+    # -- schedules and trends ----------------------------------------------------------------------------
+
+    def schedule(self, instance: int, obj: str) -> dict:
+        """A Schedule: weekly (Monday first), exceptions, default, effectivePeriod, presentValue, valueType."""
+        return self.get(f"devices/{instance}/schedules/{_seg(obj)}")
+
+    def set_weekly(self, instance: int, obj: str, weekly: list) -> dict:
+        """Replace the week (write level): 7 days, the shape schedule() returns."""
+        return self.request("PUT", f"devices/{instance}/schedules/{_seg(obj)}/weekly", {"weekly": weekly})
+
+    def set_exceptions(self, instance: int, obj: str, exceptions: list) -> dict:
+        return self.request("PUT", f"devices/{instance}/schedules/{_seg(obj)}/exceptions", {"exceptions": exceptions})
+
+    def calendar(self, instance: int, obj: str) -> dict:
+        return self.get(f"devices/{instance}/calendars/{_seg(obj)}")
+
+    def set_calendar_dates(self, instance: int, obj: str, dates: list) -> dict:
+        """Replace a calendar's dates (write level): [{"date"} | {"from", "to"} | {"weekNDay"}]."""
+        return self.request("PUT", f"devices/{instance}/calendars/{_seg(obj)}/dates", {"dates": dates})
+
+    def trend(self, instance: int, obj: str, count: int = 1000, newest: bool = False) -> dict:
+        """Trend log records, oldest first: {object, count, records: [{time, value, text, statusFlags}]}."""
+        return self.get(f"devices/{instance}/trend-logs/{_seg(obj)}/records", count=count, newest=newest)
+
+    def trend_csv(self, instance: int, obj: str, count: int = 1000, newest: bool = False, timeout: float = 300) -> str:
+        """The same records as the Trend tab's CSV."""
+        with self._open("GET", f"devices/{instance}/trend-logs/{_seg(obj)}/records",
+                        query={"count": count, "newest": newest, "format": "csv"}, timeout=timeout) as response:
+            return response.read().decode("utf-8")
+
     # -- events ----------------------------------------------------------------------------------------
 
     def events(self, seconds: Optional[float] = None) -> Iterator[dict]:

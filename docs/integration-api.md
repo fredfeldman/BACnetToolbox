@@ -136,6 +136,12 @@ All paths are under `/api/v1`. The OpenAPI document has the full schemas.
 | `GET /devices/{i}/notification-classes/{nc}/recipients` | A Notification Class's Recipient_List | read |
 | `POST /devices/{i}/notification-classes/{nc}/recipients` | Add this PC: `{ "confirmed": true, "process" }`; removed again on disconnect or when the API stops | write |
 | `DELETE /devices/{i}/notification-classes/{nc}/recipients[?process=]` | Remove this PC's entry for one process, or all of them | write |
+| `GET /devices/{i}/schedules/{obj}` | A Schedule's week (Monday first), exceptions, default, effective period, present value and value type | read |
+| `GET /devices/{i}/calendars/{obj}` | A Calendar's dates, ranges and week-n-day patterns | read |
+| `GET /devices/{i}/trend-logs/{obj}/records` | Trend log records: `?count=1000` (at most 100000), `&newest=true` for the latest, `&format=csv` | read |
+| `PUT /devices/{i}/schedules/{obj}/weekly` | Replace the week: `{ "weekly": [7 days] }` | write |
+| `PUT /devices/{i}/schedules/{obj}/exceptions` | Replace the exceptions: `{ "exceptions": [...] }` | write |
+| `PUT /devices/{i}/calendars/{obj}/dates` | Replace the dates: `{ "dates": [...] }` | write |
 | `POST /decode` | Decode a frame: `{ "hex": "810a…" }` | read |
 | `GET /jobs`, `GET /jobs/{id}`, `DELETE /jobs/{id}` | Jobs | read |
 | `GET /events` | Server-Sent Events | read |
@@ -216,6 +222,39 @@ Invoke-RestMethod "$b/devices/1234/objects/av:1/acknowledge" -Method Post -Heade
   newer transition since: read the events again. The device then tells its recipients with an `event` whose
   `notifyType` is `ack-notification`; it has no `fromState`.
 
+### Schedules and trends
+
+The same as the app's **Schedule** and **Trend** tabs. Reading needs the read level; changing a schedule or a
+calendar needs writes.
+
+```powershell
+Invoke-RestMethod "$b/devices/1234/schedules/sch:1" -Headers $h
+Invoke-RestMethod "$b/devices/1234/trend-logs/tl:1/records?count=500&newest=true&format=csv" -Headers $h -OutFile zone.csv
+Invoke-RestMethod "$b/devices/1234/calendars/cal:1/dates" -Method Put -Headers $h -ContentType application/json `
+  -Body '{"dates":[{"date":"2027-01-01"},{"from":"2027-12-24","to":"2027-12-31"},{"date":"*-07-04"}]}'
+```
+
+- **Read, change, write back.** Each `PUT` takes the shape the matching `GET` returns, so a script can read a
+  schedule, change one day and send `weekly` back. BACnet has no way to change one entry, so each `PUT` replaces
+  the whole list. To add a holiday, read the dates, add one and send them all.
+- **The week** is 7 days, Monday first, or named with `"day"` in any order. Each entry is a `time` (`HH:mm`) and a
+  `value`.
+- **Values** are `null` (relinquish: the schedule falls back to the next entry or its default), a number,
+  `true`/`false`, the CLI's text (`active`), or the API's own `{type, value, text}`. They are read as the schedule's
+  own type, taken from its entries, its default or its present value; `"valueType"` overrides that.
+- **Exceptions** each have one of `date`, `from` and `to`, `weekNDay` or `calendar` (`cal:1`), a `priority` from 1
+  (highest) to 16 (the default), and `entries`. An empty list removes them all.
+- **Dates** are `yyyy-MM-dd`, or a pattern with `*` for any year, month or day: `*-12-25` is every Christmas Day,
+  `*-*-last` the last day of every month; `odd` and `even` work for months and days, and `(Mon)` after the date
+  names a day of the week. Dates are read back the same way, so a pattern stays a pattern. `weekNDay` is
+  `{ "month", "week", "day" }`: month 1–12 (13 odd, 14 even), week 1–5 (6 is the last 7 days), day 1 (Monday)–7;
+  255 means any.
+- **Changes are recorded in full.** The app's dialog and the audit file show the old and new contents, so a mistake
+  can be put back by hand.
+- **Trend logs** are read by ReadRange in chunks, oldest first; with `newest=true` the last `count` records are
+  read, when the log reports its Record_Count. Times are the device's local time, as it recorded them, with no offset.
+  `format=csv` gives the Trend tab's CSV.
+
 ## Events
 
 `GET /events` is a Server-Sent Events stream. Each event looks like this:
@@ -240,9 +279,9 @@ Assistants get the same operations as tools, with JSON schemas and hints:
 
 | Kind | Tools |
 |------|-------|
-| Read-only | `get_status`, `list_networks`, `discover`, `list_devices`, `get_device`, `list_objects`, `read_properties`, `read_property`, `read_range`, `who_has`, `listen_who_am_i`, `list_audit_logs`, `query_audit_log`, `listen_audit_notifications`, `get_events`, `get_alarm_summary`, `list_enrollments`, `get_enrollment`, `list_recipients`, `decode_frame`, `get_job`, `list_subscriptions` |
+| Read-only | `get_status`, `list_networks`, `discover`, `list_devices`, `get_device`, `list_objects`, `read_properties`, `read_property`, `read_range`, `who_has`, `listen_who_am_i`, `list_audit_logs`, `query_audit_log`, `listen_audit_notifications`, `get_events`, `get_alarm_summary`, `list_enrollments`, `get_enrollment`, `list_recipients`, `get_schedule`, `get_calendar`, `get_trend_log`, `decode_frame`, `get_job`, `list_subscriptions` |
 | Connection and jobs | `connect`, `disconnect`, `cancel_job` |
-| Write level | `write_property`, `relinquish`, `subscribe_cov`, `unsubscribe_cov`, `time_sync`, `create_object`, `send_text_message`, `acknowledge_alarm`, `add_recipient`, `remove_recipient` |
+| Write level | `write_property`, `relinquish`, `subscribe_cov`, `unsubscribe_cov`, `time_sync`, `create_object`, `send_text_message`, `acknowledge_alarm`, `add_recipient`, `remove_recipient`, `set_weekly_schedule`, `set_schedule_exceptions`, `set_calendar_dates` |
 | Device control | `device_communication_control`, `reinitialize_device`, `delete_object`, `you_are`, `time_sync_all`, `send_text_message_all` |
 
 - **Same rules as any client.** Each tool runs the matching endpoint, so levels, `confirm`, the app's dialog and the
@@ -276,6 +315,8 @@ these scripts:
 | `write_and_relinquish.py` | Commands a value at a priority, reads it back, relinquishes | write |
 | `watch_cov.py` | Subscribes to COV and prints notifications from the event stream | write |
 | `follow_alarms.py` | Adds this PC to a Notification Class, prints its alarms as they come and can acknowledge them | write |
+| `trend_to_csv.py` | Saves a trend log's records to a CSV file | read |
+| `add_holiday.py` | Adds a date to a calendar, keeping its other dates, and shows the list before and after | write |
 | `ci_check.py` | Device checks for CI, with JUnit XML | read (write for the command check) |
 
 They read `BACTB_API_URL` (default `http://127.0.0.1:47880/api/v1/`) and `BACTB_API_TOKEN`.
