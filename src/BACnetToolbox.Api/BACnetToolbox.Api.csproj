@@ -4,6 +4,7 @@
     <!-- Kestrel and minimal APIs ship with .NET (MIT); no package is added. -->
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="..\BACnetToolbox.Hosting\BACnetToolbox.Hosting.csproj" />
+    <ProjectReference Include="..\BACnetToolbox.Project\BACnetToolbox.Project.csproj" />
     <InternalsVisibleTo Include="BACnetToolbox.Integration.Tests" />
   </ItemGroup>
 

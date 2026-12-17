@@ -184,6 +184,36 @@ internal static class McpTools
             Schema("""{"seconds":{"type":"number","exclusiveMinimum":0,"maximum":60,"description":"How long to listen, default 10"} }"""),
             a => new(HttpMethods.Post, $"{B}/who-am-i", QueryString.Empty, Body(new JsonObject { ["seconds"] = a.Number("seconds") }))),
 
+        new("list_audit_logs", "Audit Logs of a device",
+            "The device's Audit Log objects, with their names. Use one as log in query_audit_log.",
+            ApiLevel.Read, true, false, true, true, Schema($$"""{"device":{{Device}} }""", "device"),
+            a => new(HttpMethods.Get, $"{B}/devices/{a.UInt("device")}/audit-logs", QueryString.Empty)),
+
+        new("query_audit_log", "Query an audit log (AuditLogQuery)",
+            "Reads who changed what in a device from its Audit Log (AuditLogQuery). By target (default): changes made to the device, narrowed by object, property, priority. By source: give source_device or source_address for changes that device or address asked for. Filter by operations (write, create, delete, device-reset, …) and successful. Records come oldest first with their result; a failed one has failed: true. When complete is false, call again with start = next.",
+            ApiLevel.Read, true, false, true, true,
+            Schema($$"""{"device":{{Device}},"log":{"type":"string","description":"Audit Log object, e.g. al:1; default the device's first"},"target":{"type":"integer","minimum":0,"maximum":4194303,"description":"Device acted on (by target), default device"},"object":{"type":"string","description":"Only this object, e.g. av:1"},"property":{"type":"string","description":"Only this property (by target)"},"priority":{"type":"integer","minimum":1,"maximum":16,"description":"Only this priority (by target)"},"source_device":{"type":"integer","minimum":0,"maximum":4194303,"description":"Query by source: the device that asked for the changes"},"source_address":{"type":"string","description":"Query by source: the address that asked, e.g. 192.168.1.20:47808"},"operations":{"type":"array","items":{"type":"string"},"description":"Only these operations, e.g. [\"write\",\"create\"]"},"successful":{"type":"boolean","description":"Only changes that succeeded"},"start":{"type":"integer","minimum":0,"description":"Start at this sequence number (next from the previous call)"},"count":{"type":"integer","minimum":1,"maximum":1000,"description":"Records to read, default 100"} }""", "device"),
+            a => new(HttpMethods.Post, $"{B}/devices/{a.UInt("device")}/audit-logs/query", QueryString.Empty, Body(new JsonObject
+            {
+                ["log"] = a.OptionalString("log"),
+                ["target"] = a.Int("target"),
+                ["object"] = a.OptionalString("object"),
+                ["property"] = a.OptionalString("property"),
+                ["priority"] = a.Int("priority"),
+                ["sourceDevice"] = a.Int("source_device"),
+                ["sourceAddress"] = a.OptionalString("source_address"),
+                ["operations"] = a.Optional("operations"),
+                ["successful"] = a.Bool("successful"),
+                ["start"] = a.Int("start"),
+                ["count"] = a.Int("count"),
+            }))),
+
+        new("listen_audit_notifications", "Listen for audit notifications",
+            "Listens for audit notifications that devices send to this PC (confirmed ones are acknowledged); returns each one's sender, operation, target, value and result. Nothing else is sent. Waits for the result.",
+            ApiLevel.Read, true, false, true, true,
+            Schema("""{"seconds":{"type":"number","exclusiveMinimum":0,"maximum":60,"description":"How long to listen, default 10"} }"""),
+            a => new(HttpMethods.Post, $"{B}/audit-notifications/listen", QueryString.Empty, Body(new JsonObject { ["seconds"] = a.Number("seconds") }))),
+
         new("time_sync", "Set a device's clock",
             "Sends TimeSynchronization (or UTCTimeSynchronization) to one device. time is ISO 8601 (default now); without an offset it is sent as written. Schedules, calendars and trend logs follow the clock: ask the person first.",
             ApiLevel.Write, false, false, true, true,

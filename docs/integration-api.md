@@ -125,6 +125,9 @@ All paths are under `/api/v1`. The OpenAPI document has the full schemas.
 | `POST /text-message` | A text message to every device: `{ "message", "urgent", "class", "network", "confirm": true }` | device control |
 | `POST /who-am-i` | Listen for devices without an instance, as a job: `{ "seconds": 10 }`; nothing is sent | read |
 | `POST /you-are` | Give a device heard by `/who-am-i` its instance: `{ "serial", "instance", "confirm": true }`; refused if the instance already answers, then waits for the I-Am | device control |
+| `GET /devices/{i}/audit-logs` | The device's Audit Log objects | read |
+| `POST /devices/{i}/audit-logs/query` | AuditLogQuery: `{ "log": "al:1", "object", "property", "priority", "operations": ["write"], "successful": true, "start", "count": 100 }`, or by source with `"sourceDevice"` or `"sourceAddress"`; answers `records`, `complete` and `next` | read |
+| `POST /audit-notifications/listen` | Listen for audit notifications sent to this computer, as a job: `{ "seconds": 10 }`; each is also an `audit` event | read |
 | `POST /decode` | Decode a frame: `{ "hex": "810a…" }` | read |
 | `GET /jobs`, `GET /jobs/{id}`, `DELETE /jobs/{id}` | Jobs | read |
 | `GET /events` | Server-Sent Events | read |
@@ -152,6 +155,29 @@ Invoke-RestMethod "$b/devices/1234/objects/tl:1/properties/log-buffer/range?posi
 - **New devices.** `POST /who-am-i` only listens. It remembers each device by its serial number, which is what
   `POST /you-are` takes. The answer's `answered` says whether the device sent I-Am with its new instance.
 
+### Audit logs
+
+A device with an Audit Log object records who changed what: writes, creates, deletes, DCC, reinitialize and more,
+each with its result. These routes only read it, at the read level, like the app's **Audit** tab and `bactb audit`.
+(The API's own audit file, which records changes made through the API, is a different thing.)
+
+```powershell
+Invoke-RestMethod "$b/devices/1234/audit-logs" -Headers $h
+Invoke-RestMethod "$b/devices/1234/audit-logs/query" -Method Post -Headers $h -ContentType application/json `
+  -Body '{"object":"av:1","operations":["write"],"successful":true,"count":50}'
+```
+
+- **By target or by source.** By default the query asks for changes made to the device queried (`"target"` names
+  another device the log covers). Give `"sourceDevice"` or `"sourceAddress"` to ask instead for changes that device or
+  address requested; `property` and `priority` are for queries by target.
+- **Records** come oldest first, in the Audit tab's columns: `sequence`, `time` (as the device recorded it),
+  `operation`, `targetDevice`, `target`, `value`, `previous`, `source`, `result` and `comment`. A refused or failed
+  change has `"failed": true`. `text` is the whole record.
+- **Paging.** `count` is at most 1000. When `complete` is false, send the same query again with `"start"` set to
+  `next`.
+- **Notifications.** `POST /audit-notifications/listen` hears audit notifications that devices send to this
+  computer. Confirmed ones are acknowledged; nothing else is sent. Only one listen runs at a time.
+
 ## Events
 
 `GET /events` is a Server-Sent Events stream. Each event looks like this:
@@ -162,8 +188,9 @@ event: cov
 data: {"id":42,"type":"cov","timeUtc":"…","data":{"device":1234,"object":"analog-input,1","values":[…]}}
 ```
 
-- **Event types:** `device` and `router` (heard), `cov` (notifications for subscriptions), `connection` (connected,
-  disconnected or lost), `job` (progress and results) and `log` (the session's log lines).
+- **Event types:** `device` and `router` (heard), `cov` (notifications for subscriptions), `audit` (audit
+  notifications heard while `POST /audit-notifications/listen` runs), `connection` (connected, disconnected or lost), `job`
+  (progress and results) and `log` (the session's log lines).
 - **Keep-alive:** a comment line every 15 s keeps proxies from closing the stream.
 - **Slow clients:** a client that falls more than 1000 events behind loses the oldest ones.
 
@@ -173,7 +200,7 @@ Assistants get the same operations as tools, with JSON schemas and hints:
 
 | Kind | Tools |
 |------|-------|
-| Read-only | `get_status`, `list_networks`, `discover`, `list_devices`, `get_device`, `list_objects`, `read_properties`, `read_property`, `read_range`, `who_has`, `listen_who_am_i`, `decode_frame`, `get_job`, `list_subscriptions` |
+| Read-only | `get_status`, `list_networks`, `discover`, `list_devices`, `get_device`, `list_objects`, `read_properties`, `read_property`, `read_range`, `who_has`, `listen_who_am_i`, `list_audit_logs`, `query_audit_log`, `listen_audit_notifications`, `decode_frame`, `get_job`, `list_subscriptions` |
 | Connection and jobs | `connect`, `disconnect`, `cancel_job` |
 | Write level | `write_property`, `relinquish`, `subscribe_cov`, `unsubscribe_cov`, `time_sync`, `create_object`, `send_text_message` |
 | Device control | `device_communication_control`, `reinitialize_device`, `delete_object`, `you_are`, `time_sync_all`, `send_text_message_all` |

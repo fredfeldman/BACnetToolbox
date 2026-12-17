@@ -140,6 +140,7 @@ public sealed class ApiServer : IAsyncDisposable
         ApiEndpoints.Map(app, server);
         ChangeEndpoints.Map(app, server);
         ManageEndpoints.Map(app, server);
+        AuditEndpoints.Map(app, server);
         McpServer.Map(app, server);
         server.Hook();
         try

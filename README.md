@@ -116,7 +116,8 @@ objects, communication control, resets, subscriptions, clock changes), who asked
 
 In the app, the **Audit** tab does the same for the device selected in the network map: query by target or by
 source with the same filters, page through with Read more (failed changes show in red), save the records as CSV,
-and listen for audit notifications. It only reads.
+and listen for audit notifications. It only reads. The integration API and its MCP tools offer the same at the read
+level (`POST /devices/{i}/audit-logs/query`, `query_audit_log`); see the guide.
 
 A simulated device keeps one with `--objects …,al:1` (or `al:1` in the app's Simulator objects): it records what is done to it (including attempts that
 failed), clock changes, and audit notifications other devices send it, and answers AuditLogQuery and ReadRange.

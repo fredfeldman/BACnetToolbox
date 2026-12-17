@@ -100,6 +100,7 @@ public sealed class AuditLogs(BacnetClient client)
             }
         }
 
+        using var claim = client.Answer(ConfirmedService.ConfirmedAuditNotification);
         client.UnconfirmedRequestReceived += Unconfirmed;
         client.ConfirmedRequestReceived += Confirmed;
         try

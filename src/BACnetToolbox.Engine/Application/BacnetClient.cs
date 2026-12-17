@@ -57,6 +57,7 @@ public sealed class BacnetClient : IAsyncDisposable
     private readonly ConcurrentDictionary<byte, Transaction> _transactions = new();
     private readonly ConcurrentDictionary<BacnetAddress, PeerInfo> _peers = new();
     private readonly ConcurrentDictionary<uint, DiscoveredDevice> _devices = new();
+    private readonly ConcurrentDictionary<ConfirmedService, int> _answered = new();
     private readonly object _invokeLock = new();
     private byte _nextInvokeId;
 
@@ -86,6 +87,32 @@ public sealed class BacnetClient : IAsyncDisposable
     /// (unrecognized-service); a handler takes over the reply.
     /// </summary>
     public event Action<ApduReceived>? ConfirmedRequestReceived;
+
+    /// <summary>
+    /// Claim the replies to a confirmed service while a handler answers it (an audit listener, say), so other handlers
+    /// that reject what they do not know leave it alone. Dispose to give it back.
+    /// </summary>
+    public IDisposable Answer(ConfirmedService service)
+    {
+        _answered.AddOrUpdate(service, 1, (_, n) => n + 1);
+        return new Claim(this, service);
+    }
+
+    /// <summary>Whether a handler has claimed the replies to <paramref name="service"/> (see <see cref="Answer"/>).</summary>
+    public bool IsAnswered(ConfirmedService service) => _answered.TryGetValue(service, out var n) && n > 0;
+
+    private sealed class Claim(BacnetClient client, ConfirmedService service) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                client._answered.AddOrUpdate(service, 0, (_, n) => Math.Max(0, n - 1));
+            }
+        }
+    }
 
     /// <summary>Set the limits used for <paramref name="address"/> (normally learned from I-Am).</summary>
     public void SetPeer(BacnetAddress address, PeerInfo info) => _peers[address] = info;

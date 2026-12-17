@@ -368,8 +368,8 @@ public sealed class CovMonitor : IAsyncDisposable
             return;
         }
 
-        // Event notifications are answered by an EventListener, if there is one.
-        if (request.Service != ConfirmedService.ConfirmedEventNotification)
+        // Event notifications are answered by an EventListener, if there is one; claimed services by their listener.
+        if (request.Service != ConfirmedService.ConfirmedEventNotification && !_client.IsAnswered(request.Service))
         {
             _ = _client.Network.SendApduAsync(e.Source, new RejectPdu(request.InvokeId, RejectReason.UnrecognizedService), false).AsTask();
         }

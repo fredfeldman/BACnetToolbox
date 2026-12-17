@@ -166,3 +166,32 @@ public static class ApiJson
 
     private static DecodeNodeView Node(DecodeNode n) => new(n.Layer, n.Text, n.IsError, [.. n.Children.Select(Node)]);
 }
+
+/// <summary>
+/// POST /devices/{instance}/audit-logs/query. By target (default: changes made to this device, or target), or by source
+/// when sourceDevice or sourceAddress is given. Operations: ["write", "create"] or "write, create".
+/// </summary>
+public sealed record AuditQueryApiRequest(
+    string? Log = null,
+    uint? Target = null,
+    string? Object = null,
+    string? Property = null,
+    int? Priority = null,
+    uint? SourceDevice = null,
+    string? SourceAddress = null,
+    System.Text.Json.JsonElement Operations = default,
+    bool? Successful = null,
+    ulong? Start = null,
+    int? Count = null);
+
+/// <summary>One audit log record, in the Audit tab's columns.</summary>
+public sealed record AuditRecordView(ulong Sequence, string Time, string Operation, string TargetDevice, string Target, string Value, string Previous, string Source, string Result, bool Failed, string Comment, string Text);
+
+/// <summary>The records read; next is the start for the next page, left out when the log was read to its end.</summary>
+public sealed record AuditQueryView(string Log, IReadOnlyList<AuditRecordView> Records, bool Complete, ulong? Next);
+
+/// <summary>POST /audit-notifications/listen: how long to listen.</summary>
+public sealed record AuditListenRequest(double? Seconds);
+
+/// <summary>An audit notification sent to this PC: the result of a listen job and the data of an "audit" event.</summary>
+public sealed record AuditHeardView(DateTime ReceivedUtc, string From, bool Confirmed, string Operation, string TargetDevice, string Target, string Value, string Previous, string Source, string Result, bool Failed, string Comment, string Text);
