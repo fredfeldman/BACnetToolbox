@@ -214,6 +214,39 @@ internal static class McpTools
             Schema("""{"seconds":{"type":"number","exclusiveMinimum":0,"maximum":60,"description":"How long to listen, default 10"} }"""),
             a => new(HttpMethods.Post, $"{B}/audit-notifications/listen", QueryString.Empty, Body(new JsonObject { ["seconds"] = a.Number("seconds") }))),
 
+        new("get_events", "Active and unacknowledged events",
+            "Objects in a device with an active or unacknowledged event (GetEventInformation, every page): state, since when, priority, and which transitions (to-offnormal, to-fault, to-normal) are still unacknowledged.",
+            ApiLevel.Read, true, false, true, true, Schema($$"""{"device":{{Device}} }""", "device"),
+            a => new(HttpMethods.Get, $"{B}/devices/{a.UInt("device")}/events", QueryString.Empty)),
+
+        new("get_alarm_summary", "Alarm summary",
+            "Objects in an alarm state (GetAlarmSummary), for older devices without GetEventInformation.",
+            ApiLevel.Read, true, false, true, true, Schema($$"""{"device":{{Device}} }""", "device"),
+            a => new(HttpMethods.Get, $"{B}/devices/{a.UInt("device")}/alarm-summary", QueryString.Empty)),
+
+        new("list_enrollments", "Objects enrolled for events",
+            "Every object enrolled for event reporting, in any state (GetEnrollmentSummary), with optional filters.",
+            ApiLevel.Read, true, false, true, true,
+            Schema($$"""{"device":{{Device}},"acknowledgment":{"type":"string","enum":["all","acked","not-acked"]},"state":{"type":"string","enum":["offnormal","fault","normal","active","all"]},"event_type":{"type":"string","description":"e.g. out-of-range, change-of-state"},"priority_low":{"type":"integer","minimum":0,"maximum":255},"priority_high":{"type":"integer","minimum":0,"maximum":255},"notification_class":{"type":"integer","minimum":0},"recipient_device":{"type":"integer","minimum":0,"maximum":4194303,"description":"Only objects whose class sends to this device (with process)"},"recipient_address":{"type":"string","description":"Only objects whose class sends to this address (with process)"},"process":{"type":"integer","minimum":0,"description":"The recipient's process id"} }""", "device"),
+            a => new(HttpMethods.Post, $"{B}/devices/{a.UInt("device")}/enrollments", QueryString.Empty, Body(new JsonObject
+            {
+                ["acknowledgment"] = a.OptionalString("acknowledgment"),
+                ["state"] = a.OptionalString("state"),
+                ["eventType"] = a.OptionalString("event_type"),
+                ["priorityLow"] = a.Int("priority_low"),
+                ["priorityHigh"] = a.Int("priority_high"),
+                ["notificationClass"] = a.Int("notification_class"),
+                ["recipientDevice"] = a.Int("recipient_device"),
+                ["recipientAddress"] = a.OptionalString("recipient_address"),
+                ["process"] = a.Int("process"),
+            }))),
+
+        new("get_enrollment", "Event Enrollment details",
+            "An Event Enrollment object's algorithm (Event_Parameters), the property it monitors, its event state and reliability.",
+            ApiLevel.Read, true, false, true, true,
+            Schema($$"""{"device":{{Device}},"object":{"type":"string","description":"The Event Enrollment, e.g. ee:1"} }""", "device", "object"),
+            a => new(HttpMethods.Get, $"{B}/devices/{a.UInt("device")}/enrollments/{a.Segment("object")}", QueryString.Empty)),
+
         new("time_sync", "Set a device's clock",
             "Sends TimeSynchronization (or UTCTimeSynchronization) to one device. time is ISO 8601 (default now); without an offset it is sent as written. Schedules, calendars and trend logs follow the clock: ask the person first.",
             ApiLevel.Write, false, false, true, true,

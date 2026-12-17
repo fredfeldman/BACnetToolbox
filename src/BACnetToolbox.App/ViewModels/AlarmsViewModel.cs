@@ -32,7 +32,7 @@ public sealed partial class AlarmsViewModel : ObservableObject, IDisposable
 {
     private static readonly string[] Transitions = ["to-offnormal", "to-fault", "to-normal"];
     private readonly MainViewModel _main;
-    private EventListener? _listener;
+    private bool _following;
     private (BacnetClient Client, BacnetAddress Device, ObjectIdentifier Nc, Destination Entry)? _enrolled;
     private bool _refreshQueued;
 
@@ -278,7 +278,7 @@ public sealed partial class AlarmsViewModel : ObservableObject, IDisposable
                     return;
                 }
 
-                Attach(client);
+                Attach();
                 await alarms.EnrolAsync(node.Address, ncId, entry);
                 _enrolled = (client, node.Address, ncId, entry);
                 ListenText = $"Listening; this PC is in {ncId}'s Recipient_List on device {node.Device.Instance}.";
@@ -287,17 +287,17 @@ public sealed partial class AlarmsViewModel : ObservableObject, IDisposable
             }
             else
             {
-                Attach(client);
+                Attach();
                 ListenText = "Listening for notifications sent to this PC or broadcast (not enrolled in any Recipient_List).";
             }
         });
     }
 
-    private void Attach(BacnetClient client)
+    private void Attach()
     {
-        _listener?.Dispose();
-        _listener = new EventListener(client);
-        _listener.Received += OnReceived;
+        // The session's own listener hears (and acknowledges) notifications while connected; this only follows it.
+        Follow(false);
+        Follow(true);
         IsListening = true;
     }
 
@@ -307,8 +307,7 @@ public sealed partial class AlarmsViewModel : ObservableObject, IDisposable
     /// <summary>Stop listening and take this PC out of the Recipient_List. Called on disconnect too, before the client goes.</summary>
     public async Task StopAsync()
     {
-        _listener?.Dispose();
-        _listener = null;
+        Follow(false);
         IsListening = false;
         ListenText = "Not listening.";
         if (_enrolled is { } e)
@@ -333,10 +332,20 @@ public sealed partial class AlarmsViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>Detach the listener (the Recipient_List entry is removed by <see cref="StopAsync"/> on disconnect).</summary>
-    public void Dispose()
+    public void Dispose() => Follow(false);
+
+    private void Follow(bool on)
     {
-        _listener?.Dispose();
-        _listener = null;
+        if (on && !_following)
+        {
+            _main.Session.EventHeard += OnReceived;
+        }
+        else if (!on && _following)
+        {
+            _main.Session.EventHeard -= OnReceived;
+        }
+
+        _following = on;
     }
 
     private void OnReceived(EventReceived r)

@@ -195,3 +195,37 @@ public sealed record AuditListenRequest(double? Seconds);
 
 /// <summary>An audit notification sent to this PC: the result of a listen job and the data of an "audit" event.</summary>
 public sealed record AuditHeardView(DateTime ReceivedUtc, string From, bool Confirmed, string Operation, string TargetDevice, string Target, string Value, string Previous, string Source, string Result, bool Failed, string Comment, string Text);
+
+/// <summary>One transition of an event: whether it is acknowledged and enabled, its time stamp and priority.</summary>
+public sealed record TransitionView(string Transition, bool Acknowledged, bool Enabled, string? TimeStamp, uint? Priority);
+
+/// <summary>GET /devices/{instance}/events: an object with an active or unacknowledged event (GetEventInformation).</summary>
+public sealed record EventView(string Object, string State, string NotifyType, string? Since, uint? Priority, IReadOnlyList<string> Unacknowledged, IReadOnlyList<TransitionView> Transitions);
+
+/// <summary>GET /devices/{instance}/alarm-summary (GetAlarmSummary).</summary>
+public sealed record AlarmSummaryView(string Object, string State, IReadOnlyList<string> Unacknowledged);
+
+/// <summary>
+/// POST /devices/{instance}/enrollments: GetEnrollmentSummary's filters, all optional. Acknowledgment: all, acked or
+/// not-acked; state: offnormal, fault, normal, active or all; a recipient is a device or an address, with its process.
+/// </summary>
+public sealed record EnrollmentsRequest(
+    string? Acknowledgment = null,
+    string? State = null,
+    string? EventType = null,
+    int? PriorityLow = null,
+    int? PriorityHigh = null,
+    uint? NotificationClass = null,
+    uint? RecipientDevice = null,
+    string? RecipientAddress = null,
+    uint? Process = null);
+
+/// <summary>An object enrolled for event reporting (GetEnrollmentSummary).</summary>
+public sealed record EnrollmentView(string Object, string EventType, string State, byte Priority, uint? NotificationClass);
+
+/// <summary>GET /devices/{instance}/enrollments/{obj}: an Event Enrollment's algorithm and what it monitors.</summary>
+public sealed record EnrollmentDetailView(string Object, string? Algorithm, string? Monitors, string State, string Reliability);
+
+/// <summary>An event notification heard by the session: the data of an "event" event.</summary>
+public sealed record EventNotificationView(DateTime ReceivedUtc, string From, bool Confirmed, uint Device, string Object, string EventType, string? FromState, string ToState,
+    string NotifyType, byte Priority, uint NotificationClass, bool? AckRequired, string TimeStamp, string? Message, uint ProcessId);

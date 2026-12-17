@@ -27,6 +27,7 @@ public sealed class ToolboxSession : IAsyncDisposable
     private readonly Lock _lock = new();
     private bool _vmacsSet;
     private bool _closing;
+    private EventListener? _events;
 
     /// <summary>The message for an action that needs a connection.</summary>
     public const string NotConnectedMessage = "Not connected: connect first.";
@@ -69,6 +70,12 @@ public sealed class ToolboxSession : IAsyncDisposable
     public event Action<CovUpdate>? CovUpdated;
 
     /// <summary>
+    /// An event notification sent to this PC or broadcast, heard by the session's one listener while connected
+    /// (confirmed ones are acknowledged once, however many front ends follow them).
+    /// </summary>
+    public event Action<EventReceived>? EventHeard;
+
+    /// <summary>
     /// The line under the current connection died (adapter unplugged, agent gone). The session stays attached:
     /// the front end decides when to call <see cref="DisconnectAsync"/>, and should check the port is still
     /// <see cref="Port"/> by then.
@@ -108,6 +115,8 @@ public sealed class ToolboxSession : IAsyncDisposable
             var monitor = new CovMonitor(client);
             monitor.Updated += u => CovUpdated?.Invoke(u);
             monitor.RenewalFailed += w => Log?.Invoke($"COV renewal for {w.Object} failed: {w.Error}");
+            var events = new EventListener(client);
+            events.Received += e => EventHeard?.Invoke(e);
             if (port is MstpPort mstp)
             {
                 mstp.LineClosed += why => Lost(port, why);
@@ -122,6 +131,7 @@ public sealed class ToolboxSession : IAsyncDisposable
             Client = client;
             Explorer = new DeviceExplorer(client);
             Monitor = monitor;
+            _events = events;
             Schedules = new SchedulesAndTrends(client);
             Agent = agent;
             ConnectedUtc = DateTime.UtcNow;
@@ -199,11 +209,13 @@ public sealed class ToolboxSession : IAsyncDisposable
         finally
         {
             client.IAmReceived -= OnIAm;
+            _events?.Dispose();
             lock (_lock)
             {
                 Client = null;
                 Explorer = null;
                 Monitor = null;
+                _events = null;
                 Schedules = null;
                 Agent = null;
                 ConnectedUtc = null;

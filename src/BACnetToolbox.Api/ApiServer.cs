@@ -141,6 +141,7 @@ public sealed class ApiServer : IAsyncDisposable
         ChangeEndpoints.Map(app, server);
         ManageEndpoints.Map(app, server);
         AuditEndpoints.Map(app, server);
+        AlarmEndpoints.Map(app, server);
         McpServer.Map(app, server);
         server.Hook();
         try
@@ -474,6 +475,7 @@ public sealed class ApiServer : IAsyncDisposable
         On<DiscoveredDevice>(h => Session.DeviceHeard += h, h => Session.DeviceHeard -= h, d => Events.Publish("device", ApiJson.Device(d)));
         On<RouterInfo>(h => Session.RouterHeard += h, h => Session.RouterHeard -= h, r => Events.Publish("router", ApiJson.Router(r)));
         On<CovUpdate>(h => Session.CovUpdated += h, h => Session.CovUpdated -= h, u => Events.Publish("cov", ApiJson.Cov(u)));
+        On<EventReceived>(h => Session.EventHeard += h, h => Session.EventHeard -= h, e => Events.Publish("event", AlarmEndpoints.Notification(e)));
         On<string>(h => Session.Log += h, h => Session.Log -= h, m => Events.Publish("log", m));
         On<bool>(h => Session.ConnectionChanged += h, h => Session.ConnectionChanged -= h, c => Events.Publish("connection", new ConnectionView(c, Session.Port?.Name)));
         Action<IDatalinkPort, string> lost = (port, why) =>
