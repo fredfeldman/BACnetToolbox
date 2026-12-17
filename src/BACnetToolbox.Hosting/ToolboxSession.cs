@@ -2,6 +2,8 @@ using System.Collections.Concurrent;
 using BACnetToolbox.Engine.Application;
 using BACnetToolbox.Engine.Explorer;
 using BACnetToolbox.Engine.Network;
+using BACnetToolbox.Protocol;
+using BACnetToolbox.Protocol.Constructed;
 using BACnetToolbox.Transport;
 using BACnetToolbox.Transport.Agent;
 using BACnetToolbox.Transport.Mstp;
@@ -28,6 +30,7 @@ public sealed class ToolboxSession : IAsyncDisposable
     private bool _vmacsSet;
     private bool _closing;
     private EventListener? _events;
+    private readonly List<Enrolment> _enrolments = [];
 
     /// <summary>The message for an action that needs a connection.</summary>
     public const string NotConnectedMessage = "Not connected: connect first.";
@@ -53,6 +56,73 @@ public sealed class ToolboxSession : IAsyncDisposable
 
     /// <summary>Devices heard (I-Am) since connecting, by instance.</summary>
     public IReadOnlyList<DiscoveredDevice> Devices => [.. _devices.Values.OrderBy(d => d.Instance)];
+
+    /// <summary>
+    /// Recipient_List entries for this PC that a front end added and that should not outlive the connection: they are
+    /// removed (best effort) before disconnecting, like COV subscriptions.
+    /// </summary>
+    public IReadOnlyList<Enrolment> Enrolments
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return [.. _enrolments];
+            }
+        }
+    }
+
+    /// <summary>Remember an entry to remove on disconnect (replacing one for the same class, recipient and process).</summary>
+    public void Remember(Enrolment enrolment)
+    {
+        lock (_lock)
+        {
+            _enrolments.RemoveAll(e => e.Same(enrolment));
+            _enrolments.Add(enrolment);
+        }
+    }
+
+    /// <summary>Forget the entries matching <paramref name="match"/> (they were removed some other way).</summary>
+    public void Forget(Func<Enrolment, bool> match)
+    {
+        lock (_lock)
+        {
+            _enrolments.RemoveAll(e => match(e));
+        }
+    }
+
+    /// <summary>
+    /// Remove the remembered entries (all, or one owner's) from their Recipient_Lists. Failures are logged and the
+    /// entries forgotten: the device keeps them until someone removes them by hand.
+    /// </summary>
+    public async Task UnenrolAsync(string? owner, CancellationToken cancellationToken)
+    {
+        var client = Client;
+        List<Enrolment> mine;
+        lock (_lock)
+        {
+            mine = [.. _enrolments.Where(e => owner is null || e.Owner == owner)];
+            _enrolments.RemoveAll(e => owner is null || e.Owner == owner);
+        }
+
+        if (client is null)
+        {
+            return;
+        }
+
+        foreach (var e in mine)
+        {
+            try
+            {
+                var removed = await new DeviceAlarms(client).UnenrolAsync(e.Device, e.NotificationClass, e.Entry, cancellationToken).ConfigureAwait(false);
+                Log?.Invoke($"Removed this PC (process {e.Entry.ProcessId}) from {e.NotificationClass}'s Recipient_List on device {e.Instance}{(removed == 0 ? " (it was already gone)" : "")}.");
+            }
+            catch (Exception ex) when (ex is BacnetServiceException or TimeoutException or OperationCanceledException or InvalidDataException)
+            {
+                Log?.Invoke($"Could not remove this PC (process {e.Entry.ProcessId}) from {e.NotificationClass}'s Recipient_List on device {e.Instance}: {ex.Message}. Remove it by hand.");
+            }
+        }
+    }
 
     /// <summary>The client, or a clear "connect first" error.</summary>
     public BacnetClient ConnectedClient => Client ?? throw new InvalidOperationException(NotConnectedMessage);
@@ -200,6 +270,12 @@ public sealed class ToolboxSession : IAsyncDisposable
                 Log?.Invoke($"COV subscriptions cancelled: {cancelled}{(failed > 0 ? $", {failed} not answered (they end with their lifetime)" : "")}.");
             }
 
+            if (Enrolments.Count > 0)
+            {
+                using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                await UnenrolAsync(null, limit.Token);
+            }
+
             await monitor.DisposeAsync();
             if (beforeClose is not null)
             {
@@ -252,4 +328,12 @@ public sealed class ToolboxSession : IAsyncDisposable
             ConnectionLost?.Invoke(port, why);
         }
     }
+}
+
+/// <summary>A Recipient_List entry for this PC, added by <paramref name="Owner"/> ("API", …), to remove on disconnect.</summary>
+public sealed record Enrolment(BacnetAddress Device, uint Instance, ObjectIdentifier NotificationClass, Destination Entry, string Owner)
+{
+    public bool Same(Enrolment other) =>
+        Device == other.Device && NotificationClass == other.NotificationClass && Entry.ProcessId == other.Entry.ProcessId
+        && (Entry.Recipient.Mac ?? []).AsSpan().SequenceEqual(other.Entry.Recipient.Mac ?? []);
 }

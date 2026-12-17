@@ -31,6 +31,7 @@ public sealed class ApiAlarmTests : IAsyncLifetime
     private BacnetAddress _simAddress = null!;
     private int _simUdp;
     private int _clientUdp;
+    private readonly string _auditPath = Path.Combine(Path.GetTempPath(), $"bactb-api-alarms-{Guid.NewGuid():N}.jsonl");
 
     public async Task InitializeAsync()
     {
@@ -64,6 +65,23 @@ public sealed class ApiAlarmTests : IAsyncLifetime
 
         await _session.DisposeAsync();
         await _sim.DisposeAsync();
+        File.Delete(_auditPath);
+    }
+
+    /// <summary>Restart the API at another level (the session and its connection stay).</summary>
+    private async Task RestartAsync(ApiLevel level)
+    {
+        _http.Dispose();
+        await _server!.DisposeAsync();
+        _server = await ApiServer.StartAsync(_session, new ApiOptions { Port = 0, Token = Token, Level = level, Audit = new AuditFile(_auditPath) }, _ => { });
+        _http = PoolHandler.Client(_server.Url, Token, "alarm-test");
+    }
+
+    private async Task<List<JsonElement>> RecipientsAsync()
+    {
+        var response = await _http.GetAsync("devices/4501/notification-classes/nc:1/recipients");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return [.. (await JsonAsync(response)).EnumerateArray()];
     }
 
     private static async Task<JsonElement> JsonAsync(HttpResponseMessage response) => JsonElement.Parse(await response.Content.ReadAsStringAsync());
@@ -266,5 +284,76 @@ public sealed class ApiAlarmTests : IAsyncLifetime
         var enrolled = JsonElement.Parse(await CallAsync("list_enrollments", new { device = 4501, state = "offnormal", priority_low = 0, priority_high = 150 }));
         Assert.Equal("analog-value,1", Assert.Single(enrolled.EnumerateArray()).GetProperty("object").GetString());
         Assert.Contains("multi-state-value,1", await CallAsync("get_enrollment", new { device = 4501, @object = "ee:1" }), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_read_level_refuses_acknowledging_and_enrolling_before_any_traffic()
+    {
+        await RaiseAlarmAsync();
+        var requests = _sim.RequestsReceived;
+        Assert.Equal(HttpStatusCode.Forbidden, (await _http.PostAsJsonAsync("devices/4501/objects/av:1/acknowledge", new { })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await _http.PostAsJsonAsync("devices/4501/notification-classes/nc:1/recipients", new { })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await _http.DeleteAsync("devices/4501/notification-classes/1/recipients")).StatusCode);
+        Assert.Equal(requests, _sim.RequestsReceived);
+        Assert.Single(await RecipientsAsync(), r => r.GetProperty("process").GetUInt32() == 77 && r.GetProperty("thisPc").GetBoolean());
+        Assert.Equal(HttpStatusCode.BadRequest, (await _http.GetAsync("devices/4501/notification-classes/av:1/recipients")).StatusCode);
+    }
+
+    [Fact]
+    public async Task The_write_level_acknowledges_alarms_and_adds_and_removes_this_pc()
+    {
+        await RestartAsync(ApiLevel.Write);
+
+        // Enrol through the API: this PC, this API's process id, confirmed; remembered for removal.
+        var added = await JsonAsync(await _http.PostAsJsonAsync("devices/4501/notification-classes/nc:1/recipients", new { confirmed = true }));
+        var process = added.GetProperty("process").GetUInt32();
+        Assert.True(added.GetProperty("thisPc").GetBoolean() && added.GetProperty("confirmed").GetBoolean());
+        Assert.Equal(["to-offnormal", "to-fault", "to-normal"], added.GetProperty("transitions").EnumerateArray().Select(t => t.GetString()));
+        Assert.NotEqual((uint)Environment.ProcessId, process);
+        Assert.Single(await RecipientsAsync(), r => r.GetProperty("process").GetUInt32() == process);
+        Assert.Single(_session.Enrolments, e => e.Entry.ProcessId == process && e.Owner == ApiServer.EnrolmentOwner);
+
+        // Acknowledge the alarm: the first unacknowledged transition, as the source given.
+        await RaiseAlarmAsync();
+        Assert.Equal(HttpStatusCode.BadRequest, (await _http.PostAsJsonAsync("devices/4501/objects/av:1/acknowledge", new { transition = "sideways" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await _http.PostAsJsonAsync("devices/4501/objects/av:1/acknowledge", new { transition = "to-fault" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await _http.PostAsJsonAsync("devices/4501/objects/bv:1/acknowledge", new { })).StatusCode);
+        var ack = await _http.PostAsJsonAsync("devices/4501/objects/av:1/acknowledge", new { source = "night shift" });
+        Assert.Equal(HttpStatusCode.OK, ack.StatusCode);
+        Assert.Contains("to-offnormal", (await JsonAsync(ack)).GetProperty("action").GetString()!, StringComparison.Ordinal);
+        var e = Assert.Single((await GetAsync("devices/4501/events")).EnumerateArray());
+        Assert.Empty(e.GetProperty("unacknowledged").EnumerateArray());
+        Assert.Equal(HttpStatusCode.Conflict, (await _http.PostAsJsonAsync("devices/4501/objects/av:1/acknowledge", new { })).StatusCode);
+        Assert.Contains(File.ReadAllLines(_auditPath), l => l.Contains("AcknowledgeAlarm analog-value,1 to-offnormal", StringComparison.Ordinal) && l.Contains("night shift", StringComparison.Ordinal));
+
+        // Remove by process: only this API's entry goes (the test's own, process 77, stays).
+        var removed = await JsonAsync(await _http.DeleteAsync($"devices/4501/notification-classes/1/recipients?process={process}"));
+        Assert.Equal(1, removed.GetProperty("removed").GetInt32());
+        Assert.Equal([77u], (await RecipientsAsync()).Select(r => r.GetProperty("process").GetUInt32()));
+        Assert.Empty(_session.Enrolments);
+
+        // An entry added through the API goes when the API stops.
+        Assert.Equal(HttpStatusCode.OK, (await _http.PostAsJsonAsync("devices/4501/notification-classes/nc:1/recipients", new { process = 5 })).StatusCode);
+        Assert.Equal(2, (await RecipientsAsync()).Count);
+        _http.Dispose();
+        await _server!.DisposeAsync();
+        _server = null;
+        var left = await new DeviceAlarms(_session.ConnectedClient).RecipientsAsync(_simAddress, Nc1);
+        Assert.Equal([77u], left.Select(d => d.ProcessId));
+        Assert.Empty(_session.Enrolments);
+    }
+
+    [Fact]
+    public async Task Disconnecting_removes_the_entries_the_api_added()
+    {
+        await RestartAsync(ApiLevel.Write);
+        Assert.Equal(HttpStatusCode.OK, (await _http.PostAsJsonAsync("devices/4501/notification-classes/nc:1/recipients", new { process = 9 })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _http.DeleteAsync("connection")).StatusCode);
+        Assert.Empty(_session.Enrolments);
+
+        // Look with a separate client: the device's list is empty again.
+        await using var other = new BacnetClient(new NetworkLayer(await BipPort.OpenAsync(new BipPortOptions { LocalAddress = IPAddress.Loopback, Port = LoopbackDevice.FreePort(), ReuseAddress = false })),
+            new ClientOptions { ApduTimeout = TimeSpan.FromSeconds(1), Retries = 1 });
+        Assert.Empty(await new DeviceAlarms(other).RecipientsAsync(_simAddress, Nc1));
     }
 }

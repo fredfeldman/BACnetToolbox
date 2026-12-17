@@ -247,6 +247,33 @@ internal static class McpTools
             Schema($$"""{"device":{{Device}},"object":{"type":"string","description":"The Event Enrollment, e.g. ee:1"} }""", "device", "object"),
             a => new(HttpMethods.Get, $"{B}/devices/{a.UInt("device")}/enrollments/{a.Segment("object")}", QueryString.Empty)),
 
+        new("acknowledge_alarm", "Acknowledge an alarm",
+            "Acknowledges an object's event transition (AcknowledgeAlarm) with the time stamp the device reports: the first unacknowledged one, or the one named. The device records who acknowledged it and tells its other recipients, so ask the person first.",
+            ApiLevel.Write, false, false, false, true,
+            Schema($$"""{"device":{{Device}},"object":{{Object}},"transition":{"type":"string","enum":["to-offnormal","to-fault","to-normal"],"description":"Default: the first unacknowledged"},"source":{"type":"string","description":"Who acknowledges, e.g. the person's name; default the client's name"} }""", "device", "object"),
+            a => new(HttpMethods.Post, $"{B}/devices/{a.UInt("device")}/objects/{a.Segment("object")}/acknowledge", QueryString.Empty,
+                Body(new JsonObject { ["transition"] = a.OptionalString("transition"), ["source"] = a.OptionalString("source") }))),
+
+        new("list_recipients", "Recipient_List of a Notification Class",
+            "Who a Notification Class sends event notifications to: each recipient, process id, confirmed or not, transitions, days and hours, and whether it is this PC.",
+            ApiLevel.Read, true, false, true, true,
+            Schema($$"""{"device":{{Device}},"notification_class":{"type":"string","description":"e.g. nc:1 or 1"} }""", "device", "notification_class"),
+            a => new(HttpMethods.Get, $"{B}/devices/{a.UInt("device")}/notification-classes/{a.Segment("notification_class")}/recipients", QueryString.Empty)),
+
+        new("add_recipient", "Send this PC a class's notifications",
+            "Adds this PC to a Notification Class's Recipient_List (every day, all transitions), so its event notifications arrive as 'event' events. The entry is removed when the API stops or disconnects, or with remove_recipient. Changes the device: ask the person first.",
+            ApiLevel.Write, false, false, true, true,
+            Schema($$"""{"device":{{Device}},"notification_class":{"type":"string","description":"e.g. nc:1 or 1"},"confirmed":{"type":"boolean","description":"Confirmed notifications, default false"},"process":{"type":"integer","minimum":0,"description":"Process id, default this API's"} }""", "device", "notification_class"),
+            a => new(HttpMethods.Post, $"{B}/devices/{a.UInt("device")}/notification-classes/{a.Segment("notification_class")}/recipients", QueryString.Empty,
+                Body(new JsonObject { ["confirmed"] = a.Bool("confirmed"), ["process"] = a.Int("process") }))),
+
+        new("remove_recipient", "Stop sending this PC a class's notifications",
+            "Removes this PC's entries from a Notification Class's Recipient_List: the given process id, or every entry for this PC. Changes the device: ask the person first.",
+            ApiLevel.Write, false, false, true, true,
+            Schema($$"""{"device":{{Device}},"notification_class":{"type":"string","description":"e.g. nc:1 or 1"},"process":{"type":"integer","minimum":0,"description":"Only this process id; omit for every entry for this PC"} }""", "device", "notification_class"),
+            a => new(HttpMethods.Delete, $"{B}/devices/{a.UInt("device")}/notification-classes/{a.Segment("notification_class")}/recipients",
+                a.Int("process") is { } p ? QueryString.Create("process", p.ToString(CultureInfo.InvariantCulture)) : QueryString.Empty)),
+
         new("time_sync", "Set a device's clock",
             "Sends TimeSynchronization (or UTCTimeSynchronization) to one device. time is ISO 8601 (default now); without an offset it is sent as written. Schedules, calendars and trend logs follow the clock: ask the person first.",
             ApiLevel.Write, false, false, true, true,

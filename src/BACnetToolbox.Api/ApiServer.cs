@@ -54,6 +54,9 @@ public sealed class ApiServer : IAsyncDisposable
 
     public EventHub Events { get; }
 
+    /// <summary>The owner of Recipient_List entries added through the API (see <see cref="ToolboxSession.Enrolments"/>).</summary>
+    public const string EnrolmentOwner = "API";
+
     public JobManager Jobs { get; }
 
     public BusGate Gate { get; } = new();
@@ -363,6 +366,15 @@ public sealed class ApiServer : IAsyncDisposable
         }
     }
 
+    /// <summary>Refuse (403, logged) before any device traffic when the server is below <paramref name="level"/>.</summary>
+    internal void RequireLevel(HttpContext ctx, ApiLevel level, string roughAction)
+    {
+        if (Options.Level < level)
+        {
+            Refuse(new ApiChange(ClientName(ctx), ClientAddress(ctx), level, roughAction));
+        }
+    }
+
     private void Refuse(ApiChange change)
     {
         Record(change, "refused: level");
@@ -500,6 +512,14 @@ public sealed class ApiServer : IAsyncDisposable
 
         _unhook.Clear();
         Jobs.CancelAll();
+
+        // Recipient_List entries added through the API go with it, as they would with the connection.
+        if (Session.Enrolments.Any(e => e.Owner == EnrolmentOwner))
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await Session.UnenrolAsync(EnrolmentOwner, limit.Token).ConfigureAwait(false);
+        }
+
         Events.CompleteAll();
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         try

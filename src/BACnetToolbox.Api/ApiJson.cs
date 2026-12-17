@@ -229,3 +229,15 @@ public sealed record EnrollmentDetailView(string Object, string? Algorithm, stri
 /// <summary>An event notification heard by the session: the data of an "event" event.</summary>
 public sealed record EventNotificationView(DateTime ReceivedUtc, string From, bool Confirmed, uint Device, string Object, string EventType, string? FromState, string ToState,
     string NotifyType, byte Priority, uint NotificationClass, bool? AckRequired, string TimeStamp, string? Message, uint ProcessId);
+
+/// <summary>POST /devices/{instance}/objects/{obj}/acknowledge: which transition (default the first unacknowledged) and who acknowledges (default the client's name).</summary>
+public sealed record AcknowledgeRequest(string? Transition, string? Source);
+
+/// <summary>POST /devices/{instance}/notification-classes/{nc}/recipients: the process id (default this API's) and confirmed notifications.</summary>
+public sealed record EnrolRequest(uint? Process, bool? Confirmed);
+
+/// <summary>One Recipient_List entry; thisPc when it sends to this computer.</summary>
+public sealed record RecipientView(string Recipient, uint? Device, uint Process, bool Confirmed, IReadOnlyList<string> Transitions, string Days, string From, string To, bool ThisPc);
+
+/// <summary>Entries removed from a Recipient_List.</summary>
+public sealed record RemovedView(uint Device, string NotificationClass, int Removed);
