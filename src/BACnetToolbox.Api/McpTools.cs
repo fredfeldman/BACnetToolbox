@@ -265,6 +265,27 @@ internal static class McpTools
             Schema($$"""{"device":{{Device}},"object":{"type":"string","description":"The Trend Log, e.g. tl:1"},"count":{"type":"integer","minimum":1,"maximum":100000,"description":"Default 1000"},"newest":{"type":"boolean","description":"The last count records instead of the first"},"format":{"type":"string","enum":["json","csv"]} }""", "device", "object"),
             a => new(HttpMethods.Get, $"{B}/devices/{a.UInt("device")}/trend-logs/{a.Segment("object")}/records", Query(("count", a.Int("count")?.ToString(CultureInfo.InvariantCulture)), ("newest", a.Bool("newest") is { } n ? (n ? "true" : "false") : null), ("format", a.OptionalString("format"))))),
 
+        new("set_weekly_schedule", "Replace a schedule's week",
+            "Replaces a Schedule's whole Weekly_Schedule: 7 days, Monday first, each with its times and values (get_schedule first and change what the person asked for). The device runs it at once: ask the person first, and show the old and new week.",
+            ApiLevel.Write, false, true, true, true,
+            Schema($$"""{"device":{{Device}},"object":{"type":"string","description":"The Schedule, e.g. sch:1"},"weekly":{"type":"array","minItems":7,"maxItems":7,"items":{"type":"object","properties":{"day":{"type":"string","enum":["monday","tuesday","wednesday","thursday","friday","saturday","sunday"]},"entries":{"type":"array","items":{"type":"object","properties":{"time":{"type":"string","description":"HH:mm"},"value":{"description":"A number, true/false, text such as active, or null to relinquish"} },"required":["time","value"]} } } } },"value_type":{"type":"string","description":"Only to override the schedule's own type"} }""", "device", "object", "weekly"),
+            a => new(HttpMethods.Put, $"{B}/devices/{a.UInt("device")}/schedules/{a.Segment("object")}/weekly", QueryString.Empty,
+                Body(new JsonObject { ["weekly"] = a.Required("weekly"), ["valueType"] = a.OptionalString("value_type") }))),
+
+        new("set_schedule_exceptions", "Replace a schedule's exceptions",
+            "Replaces a Schedule's whole Exception_Schedule (holidays and other special days): each a date, a range, a week-n-day pattern or a Calendar, a priority 1-16 and its times. An empty list removes them all. get_schedule first; ask the person first.",
+            ApiLevel.Write, false, true, true, true,
+            Schema($$"""{"device":{{Device}},"object":{"type":"string","description":"The Schedule, e.g. sch:1"},"exceptions":{"type":"array","items":{"type":"object","properties":{"date":{"type":"string","description":"yyyy-MM-dd, or a pattern with * such as *-12-25"},"from":{"type":"string"},"to":{"type":"string"},"weekNDay":{"type":"object","properties":{"month":{"type":"integer"},"week":{"type":"integer"},"day":{"type":"integer"} },"description":"month 1-12 (13 odd, 14 even), week 1-5 (6 = last 7 days), day 1 Monday-7; 255 any"},"calendar":{"type":"string","description":"A Calendar, e.g. cal:1, instead of a date"},"priority":{"type":"integer","minimum":1,"maximum":16},"entries":{"type":"array","items":{"type":"object","properties":{"time":{"type":"string","description":"HH:mm"},"value":{"description":"A number, true/false, text such as active, or null to relinquish"} },"required":["time","value"]} } } } },"value_type":{"type":"string"} }""", "device", "object", "exceptions"),
+            a => new(HttpMethods.Put, $"{B}/devices/{a.UInt("device")}/schedules/{a.Segment("object")}/exceptions", QueryString.Empty,
+                Body(new JsonObject { ["exceptions"] = a.Required("exceptions"), ["valueType"] = a.OptionalString("value_type") }))),
+
+        new("set_calendar_dates", "Replace a calendar's dates",
+            "Replaces a Calendar's whole Date_List: dates, ranges and week-n-day patterns. Schedules that use the calendar follow it at once. get_calendar first and keep the dates the person did not ask to change; ask the person first.",
+            ApiLevel.Write, false, true, true, true,
+            Schema($$"""{"device":{{Device}},"object":{"type":"string","description":"The Calendar, e.g. cal:1"},"dates":{"type":"array","items":{"type":"object","properties":{"date":{"type":"string","description":"yyyy-MM-dd, or a pattern with * such as *-12-25"},"from":{"type":"string"},"to":{"type":"string"},"weekNDay":{"type":"object","properties":{"month":{"type":"integer"},"week":{"type":"integer"},"day":{"type":"integer"} },"description":"month 1-12 (13 odd, 14 even), week 1-5 (6 = last 7 days), day 1 Monday-7; 255 any"} } } } }""", "device", "object", "dates"),
+            a => new(HttpMethods.Put, $"{B}/devices/{a.UInt("device")}/calendars/{a.Segment("object")}/dates", QueryString.Empty,
+                Body(new JsonObject { ["dates"] = a.Required("dates") }))),
+
         new("acknowledge_alarm", "Acknowledge an alarm",
             "Acknowledges an object's event transition (AcknowledgeAlarm) with the time stamp the device reports: the first unacknowledged one, or the one named. The device records who acknowledged it and tells its other recipients, so ask the person first.",
             ApiLevel.Write, false, false, false, true,

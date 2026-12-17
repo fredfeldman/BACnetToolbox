@@ -267,3 +267,21 @@ public sealed record TrendView(string Object, int Count, IReadOnlyList<TrendReco
 
 /// <summary>One record: sequence number (when the device gives one), the device's time stamp, the kind of datum, the value, flags (in alarm, fault, overridden, out of service).</summary>
 public sealed record TrendRecordView(ulong? Sequence, string Time, string Kind, ApiValue? Value, string Text, string? StatusFlags);
+
+/// <summary>A time and value to write; value is JSON null (relinquish), a number, true/false, text or the API's {type, value, text}.</summary>
+public sealed record TimeValueInput(string? Time, System.Text.Json.JsonElement Value);
+
+public sealed record DayInput(string? Day, IReadOnlyList<TimeValueInput>? Entries);
+
+/// <summary>PUT …/schedules/{obj}/weekly: 7 days, Monday first (the shape GET returns); valueType overrides the schedule's own.</summary>
+public sealed record WeeklyRequest(IReadOnlyList<DayInput>? Weekly, string? ValueType);
+
+public sealed record ExceptionInput(string? Date, string? From, string? To, WeekNDayView? WeekNDay, string? Calendar, int? Priority, IReadOnlyList<TimeValueInput>? Entries);
+
+/// <summary>PUT …/schedules/{obj}/exceptions: the whole Exception_Schedule (the shape GET returns).</summary>
+public sealed record ExceptionsRequest(IReadOnlyList<ExceptionInput>? Exceptions, string? ValueType);
+
+public sealed record DateInput(string? Date, string? From, string? To, WeekNDayView? WeekNDay);
+
+/// <summary>PUT …/calendars/{obj}/dates: the whole Date_List (the shape GET returns).</summary>
+public sealed record DatesRequest(IReadOnlyList<DateInput>? Dates);
