@@ -20,6 +20,7 @@ public partial class MainWindow : Window
             var dialog = new SaveFileDialog { FileName = name, Filter = "CSV files (*.csv)|*.csv|All files (*.*)|*.*", DefaultExt = ".csv" };
             return dialog.ShowDialog(this) == true ? dialog.FileName : null;
         };
+        Model.Audit.PickSaveFile = Model.Trend.PickSaveFile;
         Model.Trend.PointsChanged += ShowTrend;
         Model.Sc.GetPassword = () => ScPassword.Password;
         Model.Sc.PickOpenFile = (title, filter) =>

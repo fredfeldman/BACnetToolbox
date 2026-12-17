@@ -4,6 +4,7 @@ using BACnetToolbox.Engine.Application;
 using BACnetToolbox.Engine.Explorer;
 using BACnetToolbox.Engine.Network;
 using BACnetToolbox.Engine.Simulator;
+using BACnetToolbox.Project.Export;
 using BACnetToolbox.Protocol;
 using BACnetToolbox.Protocol.Application;
 using BACnetToolbox.Protocol.Constructed;
@@ -205,5 +206,44 @@ public sealed class AuditTests
         var profile = SimProfile.FromCounts("av:2,tl:1", new SimDeviceOptions { Instance = 4001 });
         Assert.Equal("analog-value:1", profile.Objects.Single(o => o.Type == "trend-log").Logs);
         Assert.Equal("analog-input:1", SimProfile.FromCounts("ai:1,av:1,tl:1", new SimDeviceOptions { Instance = 4001 }).Objects.Single(o => o.Type == "trend-log").Logs);
+    }
+
+    [Fact]
+    public async Task Records_become_rows_and_csv_with_failures_marked_and_formulas_guarded()
+    {
+        await using var rig = await SimulatorTests.Rig.StartAsync("av:2,al:1");
+        await DoChangesAsync(rig);
+        var (records, _) = await new AuditLogs(rig.Client).QueryAllAsync(rig.Address, Log, new AuditQueryByTarget(Me));
+        var lines = records.Select(AuditCsv.Line).ToList();
+        var write = lines[0];
+        Assert.Equal(("write", "analog-value,1 present-value @8", "42.5", "ok", false), (write.Operation, write.Target, write.Value, write.Result, write.Failed));
+        Assert.Equal(Me.ToString(), write.TargetDevice);
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{2}$", write.Time);
+        Assert.True(lines[1].Failed);
+        Assert.StartsWith("failed ", lines[1].Result, StringComparison.Ordinal);
+        Assert.Equal(write.Text, records[0].ToString());
+
+        // The clock move, from the buffer (AuditLogQuery returns notifications only).
+        var change = AuditCsv.Line(new AuditLogRecordResult(9, rig.Sim.AuditRecords[^1]));
+        Assert.Equal("time-change", change.Operation);
+        Assert.Matches(@"^\+\d+(\.\d+)? s$", change.Value);
+        Assert.InRange(double.Parse(change.Value[1..^2], System.Globalization.CultureInfo.InvariantCulture), 3500, 3700);
+
+        // A device's comment is text from outside: quoted when it has commas, and never a formula.
+        var evil = new AuditNotification(BacnetRecipient.OfDevice(new ObjectIdentifier(ObjectType.Device, 5)), AuditOperation.Write, BacnetRecipient.OfDevice(Me))
+        {
+            SourceComment = BacnetCharacterString.Utf8("=HYPERLINK(\"x\",\"y\")"),
+            TargetValue = [BacnetValue.Real(-5)],
+            TargetObject = Av1,
+            TargetProperty = new PropertyReference(PropertyIdentifier.PresentValue),
+        };
+        using var csv = new StringWriter();
+        AuditCsv.Write(csv, [records[0], new AuditLogRecordResult(10, AuditLogRecord.Of(rig.Sim.AuditRecords[0].Timestamp, evil))]);
+        var rows = csv.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal("sequence,time,operation,target_device,target,value,previous,source,result,comment", rows[0]);
+        Assert.Equal(3, rows.Length);
+        Assert.Contains(",42.5,,", rows[1], StringComparison.Ordinal);
+        Assert.Contains(",-5,,", rows[2], StringComparison.Ordinal);
+        Assert.EndsWith(",ok,\"'=HYPERLINK(\"\"x\"\",\"\"y\"\")\"", rows[2], StringComparison.Ordinal);
     }
 }

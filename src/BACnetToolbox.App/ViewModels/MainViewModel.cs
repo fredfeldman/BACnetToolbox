@@ -55,6 +55,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         Files = new FilesViewModel(this);
         Alarms = new AlarmsViewModel(this);
         Manage = new ManageViewModel(this);
+        Audit = new AuditViewModel(this);
         Tools = new ToolsViewModel(this);
         Session.Log += Write;
         Session.DeviceHeard += OnIAm;
@@ -97,6 +98,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     /// <summary>The device management tab.</summary>
     public ManageViewModel Manage { get; }
+
+    /// <summary>The audit log tab.</summary>
+    public AuditViewModel Audit { get; }
 
     public AlarmsViewModel Alarms { get; }
 
@@ -353,6 +357,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             await Session.DisconnectAsync(async () =>
             {
                 Cov.Clear();
+                Audit.Disconnected();
                 await Alarms.StopAsync();
             });
         }
@@ -366,6 +371,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             Files.DeviceChanged(null);
             Alarms.DeviceChanged(null);
             Manage.DeviceChanged(null);
+            Audit.DeviceChanged(null);
             IsConnected = false;
 
             // What the panels show came over this connection: clear them, so nothing from it is written back later.
@@ -478,6 +484,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             Files.DeviceChanged(current);
             Alarms.DeviceChanged(current);
             Manage.DeviceChanged(current);
+            Audit.DeviceChanged(current);
         }
 
         switch (value)
@@ -509,6 +516,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                 Files.DeviceChanged(node);
                 Alarms.DeviceChanged(node);
                 Manage.DeviceChanged(node);
+                Audit.DeviceChanged(node);
             }
         }
 
@@ -599,5 +607,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         Alarms.Dispose();
         Manage.Dispose();
+        Audit.Dispose();
     }
 }

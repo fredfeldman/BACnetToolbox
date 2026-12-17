@@ -114,7 +114,11 @@ objects, communication control, resets, subscriptions, clock changes), who asked
 | `bactb audit listen [--seconds S]` | Print audit notifications sent to this PC; confirmed ones are acknowledged |
 | `bactb read-range N al:1 log-buffer [--position P --count C]` | The raw Log_Buffer with ReadRange |
 
-A simulated device keeps one with `--objects …,al:1`: it records what is done to it (including attempts that
+In the app, the **Audit** tab does the same for the device selected in the network map: query by target or by
+source with the same filters, page through with Read more (failed changes show in red), save the records as CSV,
+and listen for audit notifications. It only reads.
+
+A simulated device keeps one with `--objects …,al:1` (or `al:1` in the app's Simulator objects): it records what is done to it (including attempts that
 failed), clock changes, and audit notifications other devices send it, and answers AuditLogQuery and ReadRange.
 
 ## Integration API

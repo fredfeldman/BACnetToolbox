@@ -613,7 +613,7 @@
                                     <Label Content="Name" />
                                     <TextBox Text="{Binding DeviceName, UpdateSourceTrigger=PropertyChanged}" Width="150" />
                                     <Label Content="Objects" />
-                                    <TextBox Text="{Binding ObjectCounts, UpdateSourceTrigger=PropertyChanged}" Width="280" ToolTip="type:count, e.g. ai:4,ao:2,bv:2,msv:1,tl:1,sch:1,cal:1. Inputs follow gentle functions so COV and trend logs have something to show. Schedule n commands binary-value n at priority 16 (weekdays 07:00–18:00); cal is a holiday calendar; file gives configuration files for backup and restore; nc:1 makes analog and binary inputs and values report alarms (out of range, change of state) through notification-class 1; ee:n adds Event Enrollments that report multi-state-value n in state 3 (algorithmic reporting)." />
+                                    <TextBox Text="{Binding ObjectCounts, UpdateSourceTrigger=PropertyChanged}" Width="280" ToolTip="type:count, e.g. ai:4,ao:2,bv:2,msv:1,tl:1,sch:1,cal:1. Inputs follow gentle functions so COV and trend logs have something to show. Schedule n commands binary-value n at priority 16 (weekdays 07:00–18:00); cal is a holiday calendar; file gives configuration files for backup and restore; nc:1 makes analog and binary inputs and values report alarms (out of range, change of state) through notification-class 1; ee:n adds Event Enrollments that report multi-state-value n in state 3 (algorithmic reporting); al:1 keeps an Audit Log of the changes made to the device (see the Audit tab)." />
                                     <Label Content="Stand-in password" />
                                     <TextBox Text="{Binding Password, UpdateSourceTrigger=PropertyChanged}" Width="90" ToolTip="For testing DeviceCommunicationControl / ReinitializeDevice. Never a real device's password." />
                                 </WrapPanel>
@@ -1679,6 +1679,119 @@
                         <GroupBox Header="Results" Margin="3">
                             <ListBox ItemsSource="{Binding Results}" BorderThickness="0" FontFamily="Consolas" AutomationProperties.Name="Results" />
                         </GroupBox>
+                    </DockPanel>
+                </TabItem>
+                <!-- 14: Audit log (135-2020 AuditLogQuery, audit notifications). Reads only. -->
+                <TabItem Header="Audit" DataContext="{Binding Audit}">
+                    <DockPanel>
+                        <Border DockPanel.Dock="Top" Background="White" BorderBrush="#D1D5DB" BorderThickness="1" Margin="3" Padding="6,4">
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="Stop" Command="{Binding StopCommand}" FontWeight="SemiBold" ToolTip="Stop reading." />
+                                <TextBlock Text="{Binding DeviceText}" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            </DockPanel>
+                        </Border>
+                        <GroupBox DockPanel.Dock="Top" Header="Audit log (135-2020 §13.19 AuditLogQuery, §13.20–13.21 audit notifications). Reads only." Padding="4" Margin="3,0">
+                            <StackPanel>
+                                <WrapPanel>
+                                    <Label Content="Audit Log" />
+                                    <ComboBox ItemsSource="{Binding Logs}" Text="{Binding LogText, UpdateSourceTrigger=PropertyChanged}" IsEditable="True" Width="140" Margin="3" AutomationProperties.Name="Audit Log object"
+                                              ToolTip="The Audit Log object to read, e.g. audit-log:1. Empty: the device's first (found in its Object_List)." />
+                                    <Button Content="Find logs" Command="{Binding FindLogsCommand}" ToolTip="Read the device's Object_List and list its Audit Log objects. Reads only." />
+                                    <Label Content="Show" />
+                                    <ComboBox ItemsSource="{x:Static vm:AuditViewModel.QueryModes}" SelectedItem="{Binding QueryMode}" Width="260" Margin="3" AutomationProperties.Name="Query kind"
+                                              ToolTip="By target: changes made to a device (the selected one unless you name another). By source: changes asked for by a device or an address, e.g. one workstation." />
+                                </WrapPanel>
+                                <WrapPanel Visibility="{Binding ByTarget, Converter={StaticResource BoolToVisibility}}">
+                                    <Label Content="Target device" />
+                                    <TextBox Text="{Binding TargetDevice, UpdateSourceTrigger=PropertyChanged}" Width="80" AutomationProperties.Name="Target device" ToolTip="Changes made to this device instance. Empty: the selected device. (A log can also hold records about other devices, e.g. from notifications.)" />
+                                    <Label Content="Object" />
+                                    <TextBox Text="{Binding ObjectText, UpdateSourceTrigger=PropertyChanged}" Width="110" AutomationProperties.Name="Target object" ToolTip="Only changes to this object, e.g. av:1. Empty: any." />
+                                    <Label Content="Property" />
+                                    <TextBox Text="{Binding PropertyText, UpdateSourceTrigger=PropertyChanged}" Width="110" AutomationProperties.Name="Target property" ToolTip="Only changes to this property, e.g. present-value or pv. Empty: any." />
+                                    <Label Content="Priority" />
+                                    <TextBox Text="{Binding PriorityText, UpdateSourceTrigger=PropertyChanged}" Width="40" AutomationProperties.Name="Write priority" ToolTip="Only writes at this priority, 1–16. Empty: any." />
+                                </WrapPanel>
+                                <WrapPanel Visibility="{Binding BySource, Converter={StaticResource BoolToVisibility}}">
+                                    <Label Content="Source device" />
+                                    <TextBox Text="{Binding SourceDevice, UpdateSourceTrigger=PropertyChanged}" Width="80" AutomationProperties.Name="Source device" ToolTip="Changes asked for by this device instance (e.g. a workstation's device object)." />
+                                    <Label Content="Source address" />
+                                    <TextBox Text="{Binding SourceAddress, UpdateSourceTrigger=PropertyChanged}" Width="150" AutomationProperties.Name="Source address" ToolTip="Changes asked for from this address, e.g. 10.0.0.20:47808 (a tool without a device object). The port must match the one it sent from." />
+                                    <Label Content="Object" />
+                                    <TextBox Text="{Binding ObjectText, UpdateSourceTrigger=PropertyChanged}" Width="110" AutomationProperties.Name="Source object" ToolTip="Only changes asked for by this object of the source (rare). Empty: any." />
+                                </WrapPanel>
+                                <WrapPanel>
+                                    <Label Content="Operations" ToolTip="Only these operations. None ticked: all." />
+                                    <ItemsControl ItemsSource="{Binding Operations}" VerticalAlignment="Center" AutomationProperties.Name="Operations">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <WrapPanel MaxWidth="900" />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <CheckBox Content="{Binding Name}" IsChecked="{Binding IsChecked}" Margin="3,2,8,2" AutomationProperties.Name="{Binding Name}" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </WrapPanel>
+                                <WrapPanel>
+                                    <CheckBox Content="Successful only" IsChecked="{Binding SuccessfulOnly}" VerticalAlignment="Center" Margin="3" ToolTip="Leave out changes that were refused or failed." />
+                                    <Label Content="Read up to" />
+                                    <TextBox Text="{Binding MaxText, UpdateSourceTrigger=PropertyChanged}" Width="60" AutomationProperties.Name="Records to read" ToolTip="Records to read at most (oldest first); Read more carries on from there." />
+                                    <Label Content="records" />
+                                    <Button Content="Query" Command="{Binding QueryCommand}" FontWeight="SemiBold" ToolTip="AuditLogQuery, page by page, oldest first. Reads only." />
+                                    <Button Content="Read more" Command="{Binding MoreCommand}" ToolTip="Carry on from the last record read." />
+                                    <Button Content="Save CSV…" Command="{Binding ExportCommand}" ToolTip="Save the records read as CSV (opens in Excel)." />
+                                </WrapPanel>
+                                <TextBlock Text="{Binding Status}" Margin="3,2" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </GroupBox>
+                        <Grid Margin="3">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="3*" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="5" />
+                                <RowDefinition Height="1*" />
+                            </Grid.RowDefinitions>
+                            <TextBlock Text="{Binding Summary}" FontWeight="SemiBold" Margin="3,0,3,3" />
+                            <DataGrid Grid.Row="1" ItemsSource="{Binding Lines}" SelectedItem="{Binding SelectedLine}" AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column" AutomationProperties.Name="Audit records">
+                                <DataGrid.RowStyle>
+                                    <Style TargetType="DataGridRow">
+                                        <Setter Property="AutomationProperties.Name" Value="{Binding Text}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Failed}" Value="True">
+                                                <Setter Property="Foreground" Value="#B91C1C" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DataGrid.RowStyle>
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="#" Binding="{Binding Sequence}" />
+                                    <DataGridTextColumn Header="Time" Binding="{Binding Time}" />
+                                    <DataGridTextColumn Header="Operation" Binding="{Binding Operation}" />
+                                    <DataGridTextColumn Header="Target" Binding="{Binding Target}" />
+                                    <DataGridTextColumn Header="Value" Binding="{Binding Value}" />
+                                    <DataGridTextColumn Header="Was" Binding="{Binding Previous}" />
+                                    <DataGridTextColumn Header="By" Binding="{Binding Source}" />
+                                    <DataGridTextColumn Header="Result" Binding="{Binding Result}" />
+                                    <DataGridTextColumn Header="Comment" Binding="{Binding Comment}" />
+                                    <DataGridTextColumn Header="Device" Binding="{Binding TargetDevice}" Width="*" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                            <TextBox Grid.Row="2" Text="{Binding SelectedLine.Text, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Consolas" Margin="0,3,0,0" AutomationProperties.Name="Selected record" />
+                            <GridSplitter Grid.Row="3" Height="5" HorizontalAlignment="Stretch" />
+                            <GroupBox Grid.Row="4" Header="Audit notifications sent to this PC (newest first)">
+                                <DockPanel>
+                                    <WrapPanel DockPanel.Dock="Top">
+                                        <Button Content="Start listening" Command="{Binding StartListeningCommand}" ToolTip="Show audit notifications that devices send to this PC (or broadcast); confirmed ones are acknowledged. Devices only send them to recipients set up in their Audit Reporter objects." />
+                                        <Button Content="Stop listening" Command="{Binding StopListeningCommand}" />
+                                        <TextBlock Text="{Binding ListenText}" VerticalAlignment="Center" Margin="6,0" />
+                                    </WrapPanel>
+                                    <ListBox ItemsSource="{Binding Notifications}" BorderThickness="0" FontFamily="Consolas" AutomationProperties.Name="Audit notifications" />
+                                </DockPanel>
+                            </GroupBox>
+                        </Grid>
                     </DockPanel>
                 </TabItem>
                 <TabItem Header="API" DataContext="{Binding Api}">
