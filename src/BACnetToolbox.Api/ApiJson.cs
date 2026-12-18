@@ -285,3 +285,15 @@ public sealed record DateInput(string? Date, string? From, string? To, WeekNDayV
 
 /// <summary>PUT …/calendars/{obj}/dates: the whole Date_List (the shape GET returns).</summary>
 public sealed record DatesRequest(IReadOnlyList<DateInput>? Dates);
+
+/// <summary>A device's File objects; backupAndRestore when it has Configuration_Files.</summary>
+public sealed record FilesView(uint Device, bool BackupAndRestore, IReadOnlyList<FileInfoView> Files);
+
+/// <summary>One File object: size in octets (stream) or records (record access); configuration when it is in Configuration_Files.</summary>
+public sealed record FileInfoView(string Object, string Name, string Access, ulong? Size, string? FileType, bool ReadOnly, bool? Archive, string? Modified, bool Configuration);
+
+/// <summary>A file's contents: data (stream, base64) or records (base64 each), and text when it is text.</summary>
+public sealed record FileContentView(string Object, string Access, long Length, string? Data, IReadOnlyList<string>? Records, string? Text);
+
+/// <summary>POST /devices/{instance}/backup: the Reinitialize password (never logged or kept) and confirm.</summary>
+public sealed record BackupRequest(string? Password, bool Confirm);

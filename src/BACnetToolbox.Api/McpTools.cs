@@ -286,6 +286,25 @@ internal static class McpTools
             a => new(HttpMethods.Put, $"{B}/devices/{a.UInt("device")}/calendars/{a.Segment("object")}/dates", QueryString.Empty,
                 Body(new JsonObject { ["dates"] = a.Required("dates") }))),
 
+        new("list_files", "List a device's files",
+            "A device's File objects: name, stream or record access, size, File_Type, read-only, archive, modification date, and which are configuration files (backed up and restored).",
+            ApiLevel.Read, true, false, true, true,
+            Schema($$"""{"device":{{Device}} }""", "device"),
+            a => new(HttpMethods.Get, $"{B}/devices/{a.UInt("device")}/files", QueryString.Empty)),
+
+        new("read_file", "Read a file",
+            "Reads a File object's whole contents (AtomicReadFile in chunks): base64, and the text when it is text. Large files take a while on MS/TP.",
+            ApiLevel.Read, true, false, true, true,
+            Schema($$"""{"device":{{Device}},"object":{"type":"string","description":"The File object, e.g. file:1"} }""", "device", "object"),
+            a => new(HttpMethods.Get, $"{B}/devices/{a.UInt("device")}/files/{a.Segment("object")}", QueryString.Empty)),
+
+        new("backup_device", "Back up a device",
+            "Backs up a device's configuration files as a job: ReinitializeDevice start-backup (many devices pause their control program until it ends), read each file, end-backup. The job's result is the backup (the same JSON bactb backup saves). Device control: ask the person first, then send confirm: true.",
+            ApiLevel.DeviceControl, false, false, false, true,
+            Schema($$"""{"device":{{Device}},"password":{"type":"string","description":"The device's Reinitialize password, if it has one"},"confirm":{"type":"boolean","const":true,"description":"Required: the person has agreed"} }""", "device", "confirm"),
+            a => new(HttpMethods.Post, $"{B}/devices/{a.UInt("device")}/backup", QueryString.Empty,
+                Body(new JsonObject { ["password"] = a.OptionalString("password"), ["confirm"] = a.Bool("confirm") ?? false }))),
+
         new("acknowledge_alarm", "Acknowledge an alarm",
             "Acknowledges an object's event transition (AcknowledgeAlarm) with the time stamp the device reports: the first unacknowledged one, or the one named. The device records who acknowledged it and tells its other recipients, so ask the person first.",
             ApiLevel.Write, false, false, false, true,
