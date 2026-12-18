@@ -15,13 +15,15 @@ using BACnetToolbox.Transport.Bip;
 namespace BACnetToolbox.Integration.Tests;
 
 /// <summary>
-/// File objects, backup through the API and MCP (M15a) against a simulated device with two configuration files, a
+/// File objects, backup and restore through the API and MCP (M15a, M15b) against a simulated device with two configuration files, a
 /// Reinitialize password and a small Max_APDU, so files are read in several chunks.
 /// </summary>
 public sealed class ApiFileTests : IAsyncLifetime
 {
     private const string Token = "file-token-0123456789-abcdef";
     private const string Password = "test-password-7";
+    private static readonly string[] Record = ["eA=="];
+    private static readonly string[] ChangeTools = ["write_file", "restore_device"];
     private static readonly string[] ReadTools = ["list_files", "read_file"];
     private SimulatedDevice _sim = null!;
     private ToolboxSession _session = null!;
@@ -214,5 +216,120 @@ public sealed class ApiFileTests : IAsyncLifetime
         Assert.Contains("\"text\"", await CallAsync("read_file", new { device = 4503, @object = "file:2" }), StringComparison.Ordinal);
         var job = JsonElement.Parse(await CallAsync("backup_device", new { device = 4503, password = Password, confirm = true }));
         Assert.Equal("backup", job.GetProperty("kind").GetString());
+        var id = job.GetProperty("id").GetString()!;
+        Assert.Equal("succeeded", (await WaitAsync(id)).GetProperty("state").GetString());
+
+        foreach (var name in ChangeTools)
+        {
+            Assert.True(tools[name].GetProperty("annotations").GetProperty("destructiveHint").GetBoolean());
+        }
+
+        var before = await DataAsync(1);
+        var write = JsonElement.Parse(await CallAsync("write_file", new { device = 4503, @object = "file:1", text = "from an assistant", confirm = true }));
+        Assert.Equal("succeeded", (await WaitAsync(write.GetProperty("id").GetString()!)).GetProperty("state").GetString());
+        Assert.Equal("from an assistant", Encoding.UTF8.GetString(await DataAsync(1)));
+        var restore = JsonElement.Parse(await CallAsync("restore_device", new { device = 4503, backup_job = id, password = Password, confirm = true }));
+        Assert.Equal("succeeded", (await WaitAsync(restore.GetProperty("id").GetString()!)).GetProperty("state").GetString());
+        Assert.Equal(before, await DataAsync(1));
+    }
+
+    private async Task<byte[]> DataAsync(int file) =>
+        Convert.FromBase64String((await GetAsync($"devices/4503/files/file:{file}")).GetProperty("data").GetString()!);
+
+    private async Task<JsonElement> WaitAsync(string id)
+    {
+        var until = DateTime.UtcNow.AddSeconds(20);
+        while (true)
+        {
+            var job = await GetAsync($"jobs/{id}");
+            if (job.GetProperty("state").GetString() != "running" || DateTime.UtcNow > until)
+            {
+                return job;
+            }
+
+            await Task.Delay(50);
+        }
+    }
+
+    [Fact]
+    public async Task Writing_a_file_needs_device_control_and_replaces_the_contents()
+    {
+        var requests = _sim.RequestsReceived;
+        Assert.Equal(HttpStatusCode.Forbidden, (await _http.PutAsJsonAsync("devices/4503/files/file:1", new { text = "x", confirm = true })).StatusCode);
+        await RestartAsync(ApiLevel.Write);
+        Assert.Equal(HttpStatusCode.Forbidden, (await _http.PutAsJsonAsync("devices/4503/files/file:1", new { text = "x", confirm = true })).StatusCode);
+        await RestartAsync(ApiLevel.DeviceControl);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _http.PutAsJsonAsync("devices/4503/files/file:1", new { text = "x" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _http.PutAsJsonAsync("devices/4503/files/file:1", new { confirm = true })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _http.PutAsJsonAsync("devices/4503/files/file:1", new { text = "x", data = "eA==", confirm = true })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _http.PutAsJsonAsync("devices/4503/files/file:1", new { data = "not base64!", confirm = true })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _http.PutAsJsonAsync("devices/4503/files/bv:1", new { text = "x", confirm = true })).StatusCode);
+        Assert.Equal(requests, _sim.RequestsReceived);
+
+        // Longer than before, over many chunks; then shorter, with nothing of the old contents left.
+        var bytes = new byte[5000];
+        new Random(3).NextBytes(bytes);
+        var job = await JobAsync(await _http.PutAsJsonAsync("devices/4503/files/file:1", new { data = Convert.ToBase64String(bytes), confirm = true }));
+        Assert.Equal("succeeded", job.GetProperty("state").GetString());
+        Assert.Equal((5000, 5000), (job.GetProperty("done").GetInt32(), job.GetProperty("total").GetInt32()));
+        Assert.Equal(bytes, await DataAsync(1));
+        Assert.Equal("succeeded", (await JobAsync(await _http.PutAsJsonAsync("devices/4503/files/file:1", new { text = "ny väg", confirm = true }))).GetProperty("state").GetString());
+        Assert.Equal("ny väg", (await GetAsync("devices/4503/files/file:1")).GetProperty("text").GetString());
+
+        // Records for a stream file: the job fails before writing, and the audit file says so.
+        Assert.Equal("failed", (await JobAsync(await _http.PutAsJsonAsync("devices/4503/files/file:1", new { records = Record, confirm = true }))).GetProperty("state").GetString());
+        Assert.Equal("ny väg", Encoding.UTF8.GetString(await DataAsync(1)));
+        var audit = File.ReadAllText(_auditPath);
+        Assert.Contains("replace the contents of file,1 in device 4503 with 5000 octets", audit, StringComparison.Ordinal);
+        Assert.Contains("succeeded", audit, StringComparison.Ordinal);
+        Assert.Contains("failed: file,1 uses stream access", audit, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Restore_puts_a_backup_back_and_aborts_when_a_write_fails()
+    {
+        await RestartAsync(ApiLevel.DeviceControl);
+        var original = await DataAsync(1);
+        var made = await JobAsync(await _http.PostAsJsonAsync("devices/4503/backup", new { password = Password, confirm = true }));
+        var id = made.GetProperty("id").GetString();
+        var backup = made.GetProperty("result").GetRawText();
+
+        async Task<HttpResponseMessage> RestoreAsync(string json) =>
+            await _http.PostAsync("devices/4503/restore", new StringContent(json, Encoding.UTF8, "application/json"));
+        async Task ChangeAsync() => Assert.Equal("succeeded",
+            (await JobAsync(await _http.PutAsJsonAsync("devices/4503/files/file:1", new { text = "changed", confirm = true }))).GetProperty("state").GetString());
+
+        // Refused before anything is sent.
+        await ChangeAsync();
+        var requests = _sim.RequestsReceived;
+        Assert.Equal(HttpStatusCode.BadRequest, (await RestoreAsync($$"""{"backup":{{backup}}}""")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await RestoreAsync("""{"confirm":true}""")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await RestoreAsync("""{"backupJob":"backup-999","confirm":true}""")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await RestoreAsync("""{"backup":{"device":4503,"files":[]},"confirm":true}""")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await RestoreAsync("""{"backup":{"device":4503,"files":[{"object":"file:1","data":"%%"}]},"confirm":true}""")).StatusCode);
+        var foreign = backup.Replace("\"device\":4503", "\"device\":4999", StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.BadRequest, (await RestoreAsync($$"""{"backup":{{foreign}},"password":"{{Password}}","confirm":true}""")).StatusCode);
+        Assert.Equal(requests, _sim.RequestsReceived);
+
+        // From the job, then from the JSON, then another device's on request.
+        foreach (var source in new[] { $"\"backupJob\":\"{id}\"", $"\"backup\":{backup}", $"\"backup\":{foreign},\"otherDevice\":true" })
+        {
+            await ChangeAsync();
+            var job = await JobAsync(await RestoreAsync($$"""{{{source}},"password":"{{Password}}","confirm":true}"""));
+            Assert.True(job.GetProperty("state").GetString() == "succeeded", job.GetRawText());
+            Assert.Equal(original, await DataAsync(1));
+        }
+
+        // The second file does not exist: abort-restore, and the device keeps what it had.
+        await ChangeAsync();
+        var broken = await JobAsync(await RestoreAsync($$"""{"backup":{"device":4503,"files":[{"object":"file:1","data":"eA=="},{"object":"file:9","data":"eA=="}]},"password":"{{Password}}","confirm":true}"""));
+        Assert.Equal("failed", broken.GetProperty("state").GetString());
+        Assert.Contains("aborted", broken.GetProperty("message").GetString()!, StringComparison.Ordinal);
+        Assert.Equal("changed", Encoding.UTF8.GetString(await DataAsync(1)));
+
+        var audit = File.ReadAllText(_auditPath);
+        Assert.Contains("of ANOTHER DEVICE, 4999", audit, StringComparison.Ordinal);
+        Assert.Contains("restore-", audit, StringComparison.Ordinal);
+        Assert.DoesNotContain(Password, audit, StringComparison.Ordinal);
     }
 }

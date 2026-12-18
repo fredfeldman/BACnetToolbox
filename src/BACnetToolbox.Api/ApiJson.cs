@@ -297,3 +297,12 @@ public sealed record FileContentView(string Object, string Access, long Length, 
 
 /// <summary>POST /devices/{instance}/backup: the Reinitialize password (never logged or kept) and confirm.</summary>
 public sealed record BackupRequest(string? Password, bool Confirm);
+
+/// <summary>PUT /devices/{instance}/files/{obj}: the whole new contents, as exactly one of data (base64), text (UTF-8) or records (base64 each).</summary>
+public sealed record WriteFileRequest(string? Data, string? Text, IReadOnlyList<string>? Records, bool Confirm);
+
+/// <summary>
+/// POST /devices/{instance}/restore: the backup itself or the id of a finished backup job; otherDevice allows one
+/// taken from another device. The password is never logged or kept.
+/// </summary>
+public sealed record RestoreRequest(BACnetToolbox.Engine.Explorer.DeviceBackup? Backup, string? BackupJob, string? Password, bool? OtherDevice, bool Confirm);

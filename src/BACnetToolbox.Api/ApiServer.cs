@@ -384,6 +384,43 @@ public sealed class ApiServer : IAsyncDisposable
             $"This API is {Describe(Options.Level)}. To {change.Action} it needs the {ApiEndpoints.Name(change.Level)} level: {(change.Level == ApiLevel.Write ? "bactb serve --allow-writes" : "bactb serve --allow-device-control")}, or the level on the app's API tab.");
     }
 
+    /// <summary>
+    /// Start a job that changes a device: level, confirm and approval first (as any change), one job of a kind at a time.
+    /// The audit file gets a line when it starts and another with how it ended.
+    /// </summary>
+    internal async Task<JobView> ChangeJobAsync(HttpContext ctx, ApiLevel level, string kind, string action, bool confirm, Func<JobManager.Job, CancellationToken, Task<object?>> work)
+    {
+        var change = new ApiChange(ClientName(ctx), ClientAddress(ctx), level, action);
+        return await ChangeAsync(ctx, level, action, confirm, () =>
+        {
+            // Checked here, after the approval: the person at the app may have taken a while to answer.
+            if (Jobs.Running(kind) is { } running)
+            {
+                throw new ApiException(StatusCodes.Status409Conflict, $"A {kind} is already running: {running.Id}.");
+            }
+
+            return Task.FromResult(Jobs.Start(kind, async (job, ct) =>
+            {
+                try
+                {
+                    var result = await work(job, ct).ConfigureAwait(false);
+                    Record(change, $"{job.Id} succeeded");
+                    return result;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    Record(change, $"{job.Id} cancelled");
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    Record(change, $"{job.Id} failed: {ApiErrors.Describe(ex).Error}");
+                    throw;
+                }
+            }));
+        }).ConfigureAwait(false);
+    }
+
     private void Record(ApiChange change, string outcome)
     {
         try

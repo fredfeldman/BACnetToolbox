@@ -305,6 +305,20 @@ internal static class McpTools
             a => new(HttpMethods.Post, $"{B}/devices/{a.UInt("device")}/backup", QueryString.Empty,
                 Body(new JsonObject { ["password"] = a.OptionalString("password"), ["confirm"] = a.Bool("confirm") ?? false }))),
 
+        new("write_file", "Replace a file's contents",
+            "Replaces a File object's whole contents, as a job (follow it with get_job). Give exactly one of text, data (base64) or records (base64 each, for a record-access file). It can be configuration or firmware, and stopping half way leaves half a file: read_file first and keep the old contents. Device control: ask the person first, then send confirm: true.",
+            ApiLevel.DeviceControl, false, true, true, true,
+            Schema($$"""{"device":{{Device}},"object":{"type":"string","description":"The File object, e.g. file:1"},"text":{"type":"string"},"data":{"type":"string","description":"base64"},"records":{"type":"array","items":{"type":"string"},"description":"base64 records"},"confirm":{"type":"boolean","const":true,"description":"Must be true: the person agreed"} }""", "device", "object", "confirm"),
+            a => new(HttpMethods.Put, $"{B}/devices/{a.UInt("device")}/files/{a.Segment("object")}", QueryString.Empty,
+                Body(new JsonObject { ["text"] = a.Optional("text"), ["data"] = a.Optional("data"), ["records"] = a.Optional("records"), ["confirm"] = a.Bool("confirm") ?? false }))),
+
+        new("restore_device", "Restore a device from a backup",
+            "Restores a device's configuration files as a job: ReinitializeDevice start-restore, write each file, end-restore (abort-restore if a write fails). Give backup_job, the id of a finished backup_device job, or the backup JSON itself. Replaces the device's configuration and may restart it. Device control: ask the person first, then send confirm: true.",
+            ApiLevel.DeviceControl, false, true, false, true,
+            Schema($$"""{"device":{{Device}},"backup_job":{"type":"string","description":"e.g. backup-3"},"backup":{"type":"object","description":"The backup JSON, instead of backup_job"},"password":{"type":"string","description":"The device's Reinitialize password, if it has one"},"other_device":{"type":"boolean","description":"true to restore a backup taken from another device; only when the person asked for exactly that"},"confirm":{"type":"boolean","const":true,"description":"Must be true: the person agreed"} }""", "device", "confirm"),
+            a => new(HttpMethods.Post, $"{B}/devices/{a.UInt("device")}/restore", QueryString.Empty,
+                Body(new JsonObject { ["backupJob"] = a.OptionalString("backup_job"), ["backup"] = a.Optional("backup"), ["password"] = a.OptionalString("password"), ["otherDevice"] = a.Bool("other_device"), ["confirm"] = a.Bool("confirm") ?? false }))),
+
         new("acknowledge_alarm", "Acknowledge an alarm",
             "Acknowledges an object's event transition (AcknowledgeAlarm) with the time stamp the device reports: the first unacknowledged one, or the one named. The device records who acknowledged it and tells its other recipients, so ask the person first.",
             ApiLevel.Write, false, false, false, true,
