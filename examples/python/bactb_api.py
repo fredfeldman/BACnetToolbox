@@ -13,13 +13,14 @@ Every call raises ApiError with the server's status and message when the API ref
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Iterator, Optional
+from typing import Any, Callable, Iterator, Optional
 
 __all__ = ["Api", "ApiError", "from_environment"]
 
@@ -102,11 +103,15 @@ class Api:
         job = self.request("POST", "discover", {"seconds": seconds, "low": low, "high": high, "address": address})
         return self.wait(job["id"], seconds + 30)["result"]["devices"]
 
-    def wait(self, job_id: str, timeout: float = 330) -> dict:
-        """Wait for a job; raises ApiError if it failed or was cancelled."""
+    def wait(self, job_id: str, timeout: float = 330, on_message: Optional[Callable[[dict], None]] = None) -> dict:
+        """Wait for a job; raises ApiError if it failed or was cancelled. on_message gets the job when its message changes."""
         until = time.monotonic() + timeout
+        message = None
         while True:
             job = self.get(f"jobs/{urllib.parse.quote(job_id)}")
+            if on_message and job.get("message") and job["message"] != message:
+                message = job["message"]
+                on_message(job)
             if job["state"] != "running":
                 if job["state"] != "succeeded":
                     raise ApiError(500, f"job {job_id} {job['state']}: {job.get('error')}")
@@ -209,6 +214,38 @@ class Api:
         with self._open("GET", f"devices/{instance}/trend-logs/{_seg(obj)}/records",
                         query={"count": count, "newest": newest, "format": "csv"}, timeout=timeout) as response:
             return response.read().decode("utf-8")
+
+    # -- files, backup and restore (changes need device control) --------------------------------------------
+
+    def files(self, instance: int) -> dict:
+        """File objects: {device, backupAndRestore, files: [{object, name, access, size, ...}]}."""
+        return self.get(f"devices/{instance}/files")
+
+    def read_file(self, instance: int, obj: str, timeout: float = 300) -> bytes:
+        """A file's contents; a record file's records come one per line."""
+        with self._open("GET", f"devices/{instance}/files/{_seg(obj)}", query={"format": "raw"}, timeout=timeout) as response:
+            return response.read()
+
+    def write_file(self, instance: int, obj: str, data: bytes, timeout: float = 1800) -> None:
+        """Replace a stream file's whole contents and wait until it is written."""
+        self._job("PUT", f"devices/{instance}/files/{_seg(obj)}",
+                  {"data": base64.b64encode(data).decode("ascii"), "confirm": True}, timeout)
+
+    def backup(self, instance: int, password: Optional[str] = None, timeout: float = 1800,
+               on_message: Optional[Callable[[dict], None]] = None) -> dict:
+        """Back the device up; returns the JSON that `bactb backup` saves, for restore()."""
+        return self._job("POST", f"devices/{instance}/backup", {"password": password, "confirm": True}, timeout, on_message)["result"]
+
+    def restore(self, instance: int, backup: dict, password: Optional[str] = None, other_device: bool = False,
+                timeout: float = 1800, on_message: Optional[Callable[[dict], None]] = None) -> None:
+        """Restore a backup. Refused when it is from another device, unless other_device."""
+        self._job("POST", f"devices/{instance}/restore",
+                  {"backup": backup, "password": password, "otherDevice": other_device, "confirm": True}, timeout, on_message)
+
+    def _job(self, method: str, path: str, body: dict, timeout: float, on_message: Optional[Callable[[dict], None]] = None) -> dict:
+        # The request itself may wait for the person at the app to answer the confirm dialog.
+        job = self.request(method, path, body, timeout=max(self.timeout, 300))
+        return self.wait(job["id"], timeout, on_message)
 
     # -- events ----------------------------------------------------------------------------------------
 

@@ -1,12 +1,13 @@
 # Examples
 
 - [`python/`](python): a small client for the integration API (`bactb_api.py`, standard library only) and scripts to
-  discover and read, write and relinquish, watch COV, and check a device in CI.
+  discover and read, write and relinquish, watch COV, follow alarms, work with trends, calendars and backups, and check a device in CI.
 - [`ci/`](ci): run a device check against a simulated device and `bactb serve` on loopback (PowerShell, bash, and a
   GitHub Actions workflow to copy into `.github/workflows/`).
 
 The guide is [docs/integration-api.md](../docs/integration-api.md). Run the scripts against a simulator
-(`bactb sim -i 127.0.0.1 --iam-to-asker`) or with the site owner's permission: the write and COV scripts change devices.
+(`bactb sim -i 127.0.0.1 --iam-to-asker`) or with the site owner's permission: several scripts change devices
+(the guide's table says which level each needs).
 
 In one terminal, a simulated device:
 

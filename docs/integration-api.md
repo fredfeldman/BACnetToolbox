@@ -47,13 +47,14 @@ The API follows the same rules as the window and the CLI.
   |-------|--------|------------|
   | read (default) | status, networks, connect over B/IP, discover, read, ReadRange, Who-Has, listening for Who-Am-I, decode, events | — |
   | write | also WriteProperty, relinquish, COV subscriptions, CreateObject, and setting the clock of or sending a text message to one device | `--allow-writes`, or "Read and write" on the API tab |
-  | device control | also DeviceCommunicationControl, ReinitializeDevice, DeleteObject, You-Are, and every broadcast (the time or a text message to every device); each request must carry `"confirm": true` (`?confirm=true` on a DELETE) | `--allow-device-control` |
+  | device control | also DeviceCommunicationControl, ReinitializeDevice, backup, restore, writing a file, DeleteObject, You-Are, and every broadcast (the time or a text message to every device); each request must carry `"confirm": true` (`?confirm=true` on a DELETE) | `--allow-device-control` |
 
 - **The person at the app decides.** In the app, every write or device-control request opens the usual confirm
   dialog, unless you tick "Allow changes without asking (until the app closes)". If you refuse, the client gets 403.
 - **Everything is on record.** Every change a client asks for is written to the log as `API (client): action`, and to
   an audit file of JSON lines: time, client, address, level, action and outcome (ok, refused, failed). That includes
-  the ones that were refused or failed. Passwords and the token are never written.
+  the ones that were refused or failed. A backup, restore or file write gets a second line with how its job ended.
+  Passwords and the token are never written.
 - **Nothing is picked for you.** A client must name the interface. "All interfaces" is refused when the PC has
   several networks, exactly as the window's Connect does.
 - **The bus is protected.** Only one request per device is in flight, with at most 8 in total (1 on MS/TP), so a busy
@@ -90,7 +91,7 @@ The API follows the same rules as the window and the CLI.
 | 502 | The device refused |
 | 504 | No answer |
 
-**Long operations** (discover) answer 202 with a job.
+**Long operations** (discover, backup, restore and others) answer 202 with a job.
 - Poll `GET /jobs/{id}` until `state` is `succeeded`, `failed` or `cancelled`, or watch `job` events.
 - `DELETE /jobs/{id}` cancels a job.
 
@@ -142,6 +143,11 @@ All paths are under `/api/v1`. The OpenAPI document has the full schemas.
 | `PUT /devices/{i}/schedules/{obj}/weekly` | Replace the week: `{ "weekly": [7 days] }` | write |
 | `PUT /devices/{i}/schedules/{obj}/exceptions` | Replace the exceptions: `{ "exceptions": [...] }` | write |
 | `PUT /devices/{i}/calendars/{obj}/dates` | Replace the dates: `{ "dates": [...] }` | write |
+| `GET /devices/{i}/files` | File objects: name, access, size, type, and whether each is a configuration file | read |
+| `GET /devices/{i}/files/{obj}[?format=raw]` | A file's contents as base64, with the text when it is text; `raw` for the octets | read |
+| `PUT /devices/{i}/files/{obj}` | Replace a file's contents, as a job: one of `"text"`, `"data"` (base64) or `"records"` (base64 each), with `"confirm": true` | device control |
+| `POST /devices/{i}/backup` | Back up, as a job: `{ "password", "confirm": true }`; the result is the backup | device control |
+| `POST /devices/{i}/restore` | Restore, as a job: `{ "backup" or "backupJob", "password", "otherDevice", "confirm": true }` | device control |
 | `POST /decode` | Decode a frame: `{ "hex": "810a…" }` | read |
 | `GET /jobs`, `GET /jobs/{id}`, `DELETE /jobs/{id}` | Jobs | read |
 | `GET /events` | Server-Sent Events | read |
@@ -255,6 +261,34 @@ Invoke-RestMethod "$b/devices/1234/calendars/cal:1/dates" -Method Put -Headers $
   read, when the log reports its Record_Count. Times are the device's local time, as it recorded them, with no offset.
   `format=csv` gives the Trend tab's CSV.
 
+### Files, backup and restore
+
+The same as the app's **Files** tab, `bactb file`, `bactb backup` and `bactb restore`. Listing and reading files need
+the read level. The rest need device control and `"confirm": true`.
+
+```powershell
+Invoke-RestMethod "$b/devices/1234/files" -Headers $h
+$job = Invoke-RestMethod "$b/devices/1234/backup" -Method Post -Headers $h -ContentType application/json -Body '{"confirm":true}'
+Invoke-RestMethod "$b/jobs/$($job.id)" -Headers $h     # until state is succeeded; result is the backup
+Invoke-RestMethod "$b/devices/1234/restore" -Method Post -Headers $h -ContentType application/json `
+  -Body "{`"backupJob`":`"$($job.id)`",`"confirm`":true}"
+```
+
+- **A backup only reads, but it is not harmless.** It starts with ReinitializeDevice start-backup, and many devices
+  stop their control program until end-backup. That is why it needs device control.
+- **The backup** is the JSON that `bactb backup` saves, so the API, the CLI and the app can restore each other's.
+  It holds the device's configuration: keep it as private as the device's own. It never holds the password.
+- **Restoring** takes the backup itself, or `backupJob`, the id of a finished backup job. The API keeps its last 100
+  jobs in memory until it stops, so save any backup you want to keep. The whole backup is checked before anything is
+  sent, and one from another device is refused unless you send `"otherDevice": true`.
+- **If a write fails** or the job is cancelled, the device is told to abort the restore. What it then runs is up to the
+  device. Do not stop the API during a restore: the abort may not reach the device, which then waits for its own
+  Backup_Failure_Timeout.
+- **Writing a file** replaces all of it. Outside a restore there is no abort, so stopping half way leaves half a file:
+  read the file and keep a copy first.
+- **One at a time.** Only one backup, one restore and one file write run at once; another gets 409.
+- **Passwords** are the device's ReinitializeDevice password, used for that one job.
+
 ## Events
 
 `GET /events` is a Server-Sent Events stream. Each event looks like this:
@@ -279,10 +313,10 @@ Assistants get the same operations as tools, with JSON schemas and hints:
 
 | Kind | Tools |
 |------|-------|
-| Read-only | `get_status`, `list_networks`, `discover`, `list_devices`, `get_device`, `list_objects`, `read_properties`, `read_property`, `read_range`, `who_has`, `listen_who_am_i`, `list_audit_logs`, `query_audit_log`, `listen_audit_notifications`, `get_events`, `get_alarm_summary`, `list_enrollments`, `get_enrollment`, `list_recipients`, `get_schedule`, `get_calendar`, `get_trend_log`, `decode_frame`, `get_job`, `list_subscriptions` |
+| Read-only | `get_status`, `list_networks`, `discover`, `list_devices`, `get_device`, `list_objects`, `read_properties`, `read_property`, `read_range`, `who_has`, `listen_who_am_i`, `list_audit_logs`, `query_audit_log`, `listen_audit_notifications`, `get_events`, `get_alarm_summary`, `list_enrollments`, `get_enrollment`, `list_recipients`, `get_schedule`, `get_calendar`, `get_trend_log`, `list_files`, `read_file`, `decode_frame`, `get_job`, `list_subscriptions` |
 | Connection and jobs | `connect`, `disconnect`, `cancel_job` |
 | Write level | `write_property`, `relinquish`, `subscribe_cov`, `unsubscribe_cov`, `time_sync`, `create_object`, `send_text_message`, `acknowledge_alarm`, `add_recipient`, `remove_recipient`, `set_weekly_schedule`, `set_schedule_exceptions`, `set_calendar_dates` |
-| Device control | `device_communication_control`, `reinitialize_device`, `delete_object`, `you_are`, `time_sync_all`, `send_text_message_all` |
+| Device control | `device_communication_control`, `reinitialize_device`, `delete_object`, `you_are`, `time_sync_all`, `send_text_message_all`, `backup_device`, `write_file`, `restore_device` |
 
 - **Same rules as any client.** Each tool runs the matching endpoint, so levels, `confirm`, the app's dialog and the
   audit file apply exactly as above. An assistant only sees the tools the level allows.
@@ -317,6 +351,7 @@ these scripts:
 | `follow_alarms.py` | Adds this PC to a Notification Class, prints its alarms as they come and can acknowledge them | write |
 | `trend_to_csv.py` | Saves a trend log's records to a CSV file | read |
 | `add_holiday.py` | Adds a date to a calendar, keeping its other dates, and shows the list before and after | write |
+| `backup_and_restore.py` | Saves a device's backup to a file, or restores one after showing it and asking | device control |
 | `ci_check.py` | Device checks for CI, with JUnit XML | read (write for the command check) |
 
 They read `BACTB_API_URL` (default `http://127.0.0.1:47880/api/v1/`) and `BACTB_API_TOKEN`.
