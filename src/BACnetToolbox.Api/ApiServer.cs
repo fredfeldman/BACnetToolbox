@@ -147,6 +147,7 @@ public sealed class ApiServer : IAsyncDisposable
         AlarmEndpoints.Map(app, server);
         ScheduleEndpoints.Map(app, server);
         FileEndpoints.Map(app, server);
+        TestEndpoints.Map(app, server);
         McpServer.Map(app, server);
         server.Hook();
         try

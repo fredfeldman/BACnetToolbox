@@ -319,6 +319,20 @@ internal static class McpTools
             a => new(HttpMethods.Post, $"{B}/devices/{a.UInt("device")}/restore", QueryString.Empty,
                 Body(new JsonObject { ["backupJob"] = a.OptionalString("backup_job"), ["backup"] = a.Optional("backup"), ["password"] = a.OptionalString("password"), ["otherDevice"] = a.Bool("other_device"), ["confirm"] = a.Bool("confirm") ?? false }))),
 
+        new("run_compliance_check", "Check a device against the standard",
+            "Runs the compliance check as a job (follow it with get_job): required properties and datatypes, error codes, claimed services, Who-Is ranges, and optionally its EPICS or EDE. The job's result has passed, the counts and each check. Without write_tests and dcc_test it changes nothing, but it probes services with an object that does not exist. write_tests commands one value object at a free priority and relinquishes it; dcc_test silences the device for a moment. Those two are device control: ask the person first, then send confirm: true. Other requests to the device wait until the run ends.",
+            ApiLevel.Write, false, false, true, true,
+            Schema($$"""{"device":{{Device}},"write_tests":{"type":"boolean"},"dcc_test":{"type":"boolean"},"password":{"type":"string","description":"The device's DCC password, if it has one"},"test_object":{"type":"string","description":"The object write_tests may change, e.g. av:5; default the first free value object, never an output"},"max_objects":{"type":"integer"},"pics":{"type":"string","description":"Text of an EPICS file to compare"},"ede":{"type":"string","description":"Text of an EDE point list to compare"},"confirm":{"type":"boolean","description":"true when the person agreed to write_tests or dcc_test"} }""", "device"),
+            a => new(HttpMethods.Post, $"{B}/devices/{a.UInt("device")}/compliance", QueryString.Empty,
+                Body(new JsonObject { ["writeTests"] = a.Bool("write_tests") ?? false, ["dccTest"] = a.Bool("dcc_test") ?? false, ["password"] = a.OptionalString("password"), ["testObject"] = a.OptionalString("test_object"), ["maxObjects"] = a.Int("max_objects"), ["pics"] = a.OptionalString("pics"), ["ede"] = a.OptionalString("ede"), ["confirm"] = a.Bool("confirm") ?? false }))),
+
+        new("run_test_sequence", "Run a test sequence",
+            "Runs steps against a device as a job (follow it with get_job). Steps: {\"read\":\"av:1 pv\",\"expect\":{\"value\":21.5,\"tolerance\":0.2},\"within\":\"2s\",\"save\":\"name\"}; expect may also be min, max, error, reject, abort or timeout; {\"write\":\"av:2 pv\",\"value\":22,\"priority\":8}; {\"waitCov\":\"av:2\",\"timeout\":\"10s\"}; {\"wait\":\"1s\"}; {\"repeat\":3,\"steps\":[...]}; {\"set\":{...}}. Use ${name} for variables. waitCov needs the write level. Write steps are device control and nothing relinquishes them unless a step writes null: ask the person first, then send confirm: true.",
+            ApiLevel.Read, false, true, false, true,
+            Schema($$"""{"device":{{Device}},"sequence":{"type":"object","description":"{name, variables, stopOnFail, steps}"},"yaml":{"type":"string","description":"The sequence as YAML, instead of sequence"},"variables":{"type":"object","description":"Override the sequence's variables"},"confirm":{"type":"boolean","description":"true when the person agreed to the write steps"} }""", "device"),
+            a => new(HttpMethods.Post, $"{B}/devices/{a.UInt("device")}/test-sequence", QueryString.Empty,
+                Body(new JsonObject { ["sequence"] = a.Optional("sequence"), ["yaml"] = a.OptionalString("yaml"), ["variables"] = a.Optional("variables"), ["confirm"] = a.Bool("confirm") ?? false }))),
+
         new("acknowledge_alarm", "Acknowledge an alarm",
             "Acknowledges an object's event transition (AcknowledgeAlarm) with the time stamp the device reports: the first unacknowledged one, or the one named. The device records who acknowledged it and tells its other recipients, so ask the person first.",
             ApiLevel.Write, false, false, false, true,

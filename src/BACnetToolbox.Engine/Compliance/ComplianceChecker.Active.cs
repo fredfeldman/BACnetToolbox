@@ -118,7 +118,7 @@ public sealed partial class ComplianceChecker
             _log.Fail("errors.invalid-data-type", Err, $"Writing a CharacterString to {Name(id)} Present_Value", "135 §15.9.1.3.1", $"expected error property/invalid-data-type, got {Describe(wrong)}");
             if (wrong is null)
             {
-                await OutcomeAsync(() => client.WritePropertyAsync(_at, id, PropertyIdentifier.PresentValue, [BacnetValue.Null], slot, null, ct)).ConfigureAwait(false);
+                await OutcomeAsync(() => client.WritePropertyAsync(_at, id, PropertyIdentifier.PresentValue, [BacnetValue.Null], slot, null, CancellationToken.None)).ConfigureAwait(false);
             }
         }
 
@@ -337,14 +337,14 @@ public sealed partial class ComplianceChecker
         }
 
         var password = _o.Password is { } pw ? BacnetCharacterString.Utf8(pw) : null;
-        Task SendDcc(EnableDisable state, ushort? minutes, BacnetCharacterString? pass) =>
+        Task SendDcc(EnableDisable state, ushort? minutes, BacnetCharacterString? pass, CancellationToken ct) =>
             client.SendConfirmedAsync(_at, ConfirmedService.DeviceCommunicationControl, ServiceCodec.Encode(new DeviceCommunicationControlRequest(minutes, state, pass)), ct);
 
         if (password is not null)
         {
             // Enable with a wrong password: harmless, and must be refused.
             await ExpectErrorAsync("dcc.wrong-password", Dcc, "DCC with a wrong password is refused", Ref, ErrorClass.Security, ErrorCode.PasswordFailure,
-                () => SendDcc(EnableDisable.Enable, null, BacnetCharacterString.Utf8(_o.Password + "-wrong"))).ConfigureAwait(false);
+                () => SendDcc(EnableDisable.Enable, null, BacnetCharacterString.Utf8(_o.Password + "-wrong"), ct)).ConfigureAwait(false);
         }
         else
         {
@@ -356,7 +356,7 @@ public sealed partial class ComplianceChecker
         try
         {
             // One minute: the device enables itself again even if we never get to.
-            var disabled = await OutcomeAsync(() => SendDcc(EnableDisable.Disable, 1, password)).ConfigureAwait(false);
+            var disabled = await OutcomeAsync(() => SendDcc(EnableDisable.Disable, 1, password, ct)).ConfigureAwait(false);
             if (disabled is not null)
             {
                 problems.Add($"disable: {Describe(disabled)}");
@@ -372,7 +372,8 @@ public sealed partial class ComplianceChecker
         }
         finally
         {
-            var enabled = await OutcomeAsync(() => SendDcc(EnableDisable.Enable, null, password)).ConfigureAwait(false);
+            // Also when the run is cancelled: never leave the device silent.
+            var enabled = await OutcomeAsync(() => SendDcc(EnableDisable.Enable, null, password, CancellationToken.None)).ConfigureAwait(false);
             if (enabled is not null)
             {
                 problems.Add($"enable: {Describe(enabled)}");

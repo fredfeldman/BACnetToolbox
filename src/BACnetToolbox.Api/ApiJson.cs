@@ -1,5 +1,6 @@
 using System.Globalization;
 using BACnetToolbox.Engine.Application;
+using BACnetToolbox.Engine.Compliance;
 using BACnetToolbox.Engine.Explorer;
 using BACnetToolbox.Protocol;
 using BACnetToolbox.Protocol.Services;
@@ -306,3 +307,38 @@ public sealed record WriteFileRequest(string? Data, string? Text, IReadOnlyList<
 /// taken from another device. The password is never logged or kept.
 /// </summary>
 public sealed record RestoreRequest(BACnetToolbox.Engine.Explorer.DeviceBackup? Backup, string? BackupJob, string? Password, bool? OtherDevice, bool Confirm);
+
+/// <summary>POST /devices/{instance}/compliance. pics and ede are the text of an EPICS file and an EDE point list. The password is never logged or kept.</summary>
+public sealed record ComplianceRequest(bool WriteTests = false, bool DccTest = false, string? Password = null, string? TestObject = null,
+    int? MaxObjects = null, double? Wait = null, string? Pics = null, string? Ede = null, bool Confirm = false);
+
+/// <summary>POST /devices/{instance}/test-sequence: the sequence as JSON, or yaml as text; variables override the sequence's own.</summary>
+public sealed record SequenceRequest(System.Text.Json.Nodes.JsonObject? Sequence, string? Yaml, System.Text.Json.Nodes.JsonObject? Variables, bool Confirm = false);
+
+/// <summary>One check or step: status is pass, fail, warn or skip.</summary>
+public sealed record TestResultView(string Id, string Group, string Title, string Reference, string Status, string Detail, double Milliseconds);
+
+/// <summary>The result of a compliance or test job. The job succeeds when the run finished; passed says whether the device did.</summary>
+public sealed record TestReport(string Title, string Device, string Address, DateTime StartedUtc, double Seconds, bool Passed,
+    int Pass, int Fail, int Warn, int Skip, IReadOnlyList<TestResultView> Results)
+{
+    /// <summary>The engine's report, for GET /jobs/{id}/report; internal, so it is not in the JSON.</summary>
+    internal ComplianceReport Source { get; init; } = null!;
+
+    public static string Name(CheckStatus status) => status switch
+    {
+        CheckStatus.Pass => "pass",
+        CheckStatus.Fail => "fail",
+        CheckStatus.Warn => "warn",
+        _ => "skip",
+    };
+
+    public static TestReport From(string title, ComplianceReport r)
+    {
+        return new TestReport(title, r.Device, r.Address, r.StartedUtc, Math.Round(r.Duration.TotalSeconds, 3), r.Passed,
+            r.Count(CheckStatus.Pass), r.Count(CheckStatus.Fail),
+            r.Count(CheckStatus.Warn), r.Count(CheckStatus.Skip),
+            [.. r.Results.Select(c => new TestResultView(c.Id, c.Group, c.Title, c.Reference, Name(c.Status), c.Detail, Math.Round(c.Duration.TotalMilliseconds, 1)))])
+        { Source = r };
+    }
+}
