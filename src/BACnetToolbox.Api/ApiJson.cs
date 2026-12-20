@@ -377,3 +377,20 @@ public sealed record SoakView(string Title, string Device, string Address, DateT
         { Source = r };
     }
 }
+
+/// <summary>POST /simulators: B/IP on a named interface; objects as "ai:2,av:1", or a profile's JSON (bactb sim --save).</summary>
+public sealed record SimulatorRequest(string? Interface = null, int? Port = null, uint? Instance = null, string? Name = null, string? Objects = null,
+    System.Text.Json.JsonElement? Profile = null, IReadOnlyList<string>? Faults = null, string? IpFaults = null, bool? IamToAsker = null, string? Password = null,
+    int? MaxApdu = null, string? Segmentation = null, bool Unconfigured = false, string? Serial = null, bool AllowDeleteAll = false, bool Confirm = false);
+
+/// <summary>PUT /simulators/{id}/faults: each field given replaces what the simulator has; iamMaxApdu 0 announces the real one.</summary>
+public sealed record SimulatorFaultsRequest(IReadOnlyList<string>? Faults = null, string? IpFaults = null, bool? Offline = null, uint? IamMaxApdu = null,
+    string? IamSegmentation = null, bool Confirm = false);
+
+/// <summary>PUT /simulators/{id}/objects/{obj}/properties/{prop}: the value as in a write; set inside the simulator, not over the network.</summary>
+public sealed record SimulatorValueRequest(System.Text.Json.JsonElement Value, string? Type = null, bool Confirm = false);
+
+/// <summary>A simulator the API started. level is what starting, changing and stopping it needs; log only from GET /simulators/{id}.</summary>
+public sealed record SimulatorView(string Id, uint Instance, string Name, string Address, string Interface, int Port, string Level, string StartedBy, DateTime StartedUtc,
+    int Objects, long Requests, long FaultsInjected, int CovSubscriptions, long CovNotifications, IReadOnlyList<string> Faults, string? IpFaults,
+    bool Offline, uint? IamMaxApdu, string? IamSegmentation, long FramesCorrupted, IReadOnlyList<string>? Log);

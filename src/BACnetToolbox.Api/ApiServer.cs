@@ -42,6 +42,7 @@ public sealed class ApiServer : IAsyncDisposable
         _tokenHash = SHA256.HashData(Encoding.UTF8.GetBytes(options.Token));
         Events = new EventHub();
         Jobs = new JobManager(Events);
+        Simulators = new ApiSimulators(log);
         Mcp = new McpServer(_ => Task.FromResult(options.Level), InvokeAsync);
     }
 
@@ -60,6 +61,9 @@ public sealed class ApiServer : IAsyncDisposable
     public JobManager Jobs { get; }
 
     public BusGate Gate { get; } = new();
+
+    /// <summary>Simulated devices started by clients; they stop with the API.</summary>
+    public ApiSimulators Simulators { get; }
 
     /// <summary>The clients seen so far.</summary>
     public ApiClients Clients { get; } = new();
@@ -149,6 +153,7 @@ public sealed class ApiServer : IAsyncDisposable
         FileEndpoints.Map(app, server);
         TestEndpoints.Map(app, server);
         SiteEndpoints.Map(app, server);
+        SimulatorEndpoints.Map(app, server);
         McpServer.Map(app, server);
         server.Hook();
         try
@@ -553,6 +558,7 @@ public sealed class ApiServer : IAsyncDisposable
 
         _unhook.Clear();
         Jobs.CancelAll();
+        await Simulators.DisposeAsync().ConfigureAwait(false);
 
         // Recipient_List entries added through the API go with it, as they would with the connection.
         if (Session.Enrolments.Any(e => e.Owner == EnrolmentOwner))
