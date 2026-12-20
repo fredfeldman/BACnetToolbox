@@ -2,6 +2,9 @@ using System.Globalization;
 using BACnetToolbox.Engine.Application;
 using BACnetToolbox.Engine.Compliance;
 using BACnetToolbox.Engine.Explorer;
+using BACnetToolbox.Engine.Testing;
+using BACnetToolbox.Project.Model;
+using BACnetToolbox.Project.Reports;
 using BACnetToolbox.Protocol;
 using BACnetToolbox.Protocol.Services;
 using BACnetToolbox.Transport.Bip;
@@ -339,6 +342,38 @@ public sealed record TestReport(string Title, string Device, string Address, Dat
             r.Count(CheckStatus.Pass), r.Count(CheckStatus.Fail),
             r.Count(CheckStatus.Warn), r.Count(CheckStatus.Skip),
             [.. r.Results.Select(c => new TestResultView(c.Id, c.Group, c.Title, c.Reference, Name(c.Status), c.Detail, Math.Round(c.Duration.TotalMilliseconds, 1)))])
+        { Source = r };
+    }
+}
+
+/// <summary>POST /inventory: the devices heard, or those from low to high; previous is an earlier result (or a project file's site), previousJob a finished job.</summary>
+public sealed record InventoryRequest(uint? Low, uint? High, SiteSnapshot? Previous, string? PreviousJob);
+
+/// <summary>change is added, missing, no-answer or changed (with field, before and after).</summary>
+public sealed record InventoryChangeView(uint Instance, string Name, string Change, string? Field, string? Before, string? After, string Text);
+
+/// <summary>The result of an inventory job; changes only when there was something to compare with.</summary>
+public sealed record InventoryView(DateTimeOffset Taken, IReadOnlyList<SiteDevice> Devices, IReadOnlyList<InventoryChangeView>? Changes);
+
+/// <summary>POST /devices/{instance}/soak: durations as "10m" or "1s", points as "av:1" or "av:1 status-flags", cov as objects.</summary>
+public sealed record SoakRequest(string? Duration = null, string? Interval = null, IReadOnlyList<string>? Points = null, IReadOnlyList<string>? Cov = null, double? MinSuccess = null);
+
+/// <summary>The result of a soak job, also when it was cancelled (stoppedEarly). passed: the success rate reached minSuccess.</summary>
+public sealed record SoakView(string Title, string Device, string Address, DateTime StartedUtc, double Seconds, bool Passed, bool StoppedEarly, double SuccessRate, double MinSuccess,
+    int Requests, int Ok, int Errors, int Rejects, int Aborts, int Timeouts, double P50Ms, double P90Ms, double P95Ms, double P99Ms, double MaxMs,
+    int CovNotifications, int CovFailures, IReadOnlyList<string> Points, IReadOnlyDictionary<string, int> ErrorCounts, IReadOnlyList<SoakMinute> Minutes)
+{
+    /// <summary>The engine's result, for GET /jobs/{id}/report; internal, so it is not in the JSON.</summary>
+    internal SoakResult Source { get; init; } = null!;
+
+    internal ReportDocument Document() => HealthReports.Soak(Source, Device, Address, [.. Points], MinSuccess, StartedUtc, StoppedEarly);
+
+    public static SoakView From(uint instance, string address, DateTime startedUtc, SoakResult r, IReadOnlyList<string> points, double minSuccess, bool stopped)
+    {
+        static double Ms(double v) => Math.Round(v, 2);
+        return new SoakView($"BACnet soak: device {instance}", $"device {instance}", address, startedUtc, Math.Round(r.Elapsed.TotalSeconds, 1), r.SuccessRate >= minSuccess, stopped,
+            Math.Round(r.SuccessRate, 6), minSuccess, r.Requests, r.Ok, r.Errors, r.Rejects, r.Aborts, r.Timeouts, Ms(r.P50Ms), Ms(r.P90Ms), Ms(r.P95Ms), Ms(r.P99Ms), Ms(r.MaxMs),
+            r.CovNotifications, r.CovResubscribeFailures, points, r.ErrorCounts, r.Minutes)
         { Source = r };
     }
 }

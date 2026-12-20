@@ -176,21 +176,10 @@ internal static class TestCommands
             await using var client = await Connection.OpenAsync(p, ct);
             var address = await Connection.ResolveAsync(client, p, instance, ct);
 
-            var list = new List<(ObjectIdentifier, PropertyIdentifier)>();
-            foreach (var text in p.GetValue(points) ?? [])
-            {
-                var parts = text.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                list.Add((BacnetParse.ParseObject(parts[0]), parts.Length > 1 ? BacnetParse.ParseProperty(parts[1]) : PropertyIdentifier.PresentValue));
-            }
-
+            IReadOnlyList<(ObjectIdentifier Object, PropertyIdentifier Property)> list = [.. (p.GetValue(points) ?? []).Select(SoakTest.ParsePoint)];
             if (list.Count == 0)
             {
-                var objects = await new DeviceExplorer(client).ReadObjectListAsync(address, device, null, ct);
-                list.AddRange(objects.Where(o => ObjectRequirements.PresentValueKind(o.Type) != ValueKind.Any).Take(10).Select(o => (o, PropertyIdentifier.PresentValue)));
-                if (list.Count == 0)
-                {
-                    list.Add((device, PropertyIdentifier.SystemStatus));
-                }
+                list = await SoakTest.DefaultPointsAsync(client, address, device, ct);
             }
 
             var options = new SoakOptions
@@ -245,10 +234,8 @@ internal static class TestCommands
 
             if (p.GetValue(JUnit) is { } junit)
             {
-                var detail = string.Create(CultureInfo.InvariantCulture, $"{result.SuccessRate:P3} of {result.Requests} answered; p99 {result.P99Ms:0.0} ms");
-                var r = new CheckResult("soak.success-rate", "Soak", $"At least {p.GetValue(minSuccess):P1} of requests answered", "soak", passed ? CheckStatus.Pass : CheckStatus.Fail, detail, result.Elapsed);
                 await using var f = File.Create(junit);
-                ReportWriter.WriteJUnit(f, $"BACnet soak: device {instance}", [new ComplianceReport($"device {instance}", address.ToString(), DateTime.UtcNow - result.Elapsed, result.Elapsed, [r])]);
+                ReportWriter.WriteJUnit(f, $"BACnet soak: device {instance}", [SoakTest.ToReport(result, $"device {instance}", address.ToString(), started, p.GetValue(minSuccess))]);
             }
 
             return passed ? Commands.Ok : Commands.DeviceError;
@@ -270,11 +257,7 @@ internal static class TestCommands
             await using var client = await Connection.OpenAsync(p, ct);
             var address = await Connection.ResolveAsync(client, p, instance, ct);
             var device = new ObjectIdentifier(ObjectType.Device, instance);
-            var explorer = new DeviceExplorer(client);
-            var top = await explorer.ReadPropertiesAsync(address, device, [PropertyIdentifier.ObjectName, PropertyIdentifier.ProtocolServicesSupported], ct);
-            var name = top.FirstOrDefault(r => r.Property == PropertyIdentifier.ObjectName)?.Value is [BacnetValue.CharacterStringValue s] ? s.Value.Value : $"Device {instance}";
-            var cov = top.FirstOrDefault(r => r.Property == PropertyIdentifier.ProtocolServicesSupported)?.Value is [BacnetValue.BitStringValue bits] && bits.Value.Count > 5 && bits.Value[5];
-            var rows = await EdeFile.FromDeviceAsync(explorer, address, device, cov, new Progress<(int Done, int Total)>(x => Console.Error.Write($"\rreading {x.Done}/{x.Total}")), ct);
+            var (name, rows) = await EdeFile.ReadDeviceAsync(new DeviceExplorer(client), address, device, new Progress<(int Done, int Total)>(x => Console.Error.Write($"\rreading {x.Done}/{x.Total}")), ct);
             Console.Error.WriteLine();
             await using (var w = new StreamWriter(p.GetValue(output)!, false, new System.Text.UTF8Encoding(false)))
             {

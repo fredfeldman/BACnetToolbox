@@ -74,32 +74,64 @@ internal static class TestEndpoints
         api.MapGet("/jobs/{id}/report", (string id, string? format) =>
         {
             var job = server.Jobs.Get(id) ?? throw new KeyNotFoundException($"No job '{id}' (only the last {JobManager.Kept} are kept).");
-            if (job.Result is not TestReport test)
-            {
-                throw job.State == "running"
-                    ? new ApiException(StatusCodes.Status409Conflict, $"{id} is still running.")
-                    : new ArgumentException($"{id} has no test report ({job.Kind}, {job.State}).");
-            }
-
+            var f = format?.Trim().ToLowerInvariant() is { Length: > 0 } given ? given : null;
             using var output = new MemoryStream();
-            switch (format?.Trim().ToLowerInvariant())
+            void Write(Action<TextWriter> write)
             {
-                case null or "" or "junit":
-                    ReportWriter.WriteJUnit(output, test.Title, [test.Source]);
-                    return Results.Bytes(output.ToArray(), "application/xml");
-                case "html":
-                    using (var w = new StreamWriter(output, new UTF8Encoding(false), leaveOpen: true))
-                    {
-                        ReportWriter.WriteHtml(w, test.Title, [test.Source]);
-                    }
-
-                    return Results.Bytes(output.ToArray(), "text/html; charset=utf-8");
-                case "pdf":
-                    ReportPdf.Write(HealthReports.Compliance(test.Title, [test.Source]), output);
-                    return Results.Bytes(output.ToArray(), "application/pdf", $"{id}.pdf");
-                default:
-                    throw new ArgumentException("format is junit (default), html or pdf.");
+                using var w = new StreamWriter(output, new UTF8Encoding(false), leaveOpen: true);
+                write(w);
             }
+
+            string type;
+            switch (job.Result, f)
+            {
+                case (TestReport test, null or "junit"):
+                    ReportWriter.WriteJUnit(output, test.Title, [test.Source]);
+                    type = "application/xml";
+                    break;
+                case (TestReport test, "html"):
+                    Write(w => ReportWriter.WriteHtml(w, test.Title, [test.Source]));
+                    type = "text/html; charset=utf-8";
+                    break;
+                case (TestReport test, "pdf"):
+                    ReportPdf.Write(HealthReports.Compliance(test.Title, [test.Source]), output);
+                    type = "application/pdf";
+                    break;
+                case (SoakView soak, null or "junit"):
+                    ReportWriter.WriteJUnit(output, soak.Title, [SoakTest.ToReport(soak.Source, soak.Device, soak.Address, soak.StartedUtc, soak.MinSuccess)]);
+                    type = "application/xml";
+                    break;
+                case (SoakView soak, "csv"):
+                    Write(w => SoakTest.WriteMinutesCsv(w, soak.Minutes));
+                    type = "text/csv; charset=utf-8";
+                    break;
+                case (SoakView soak, "html"):
+                    Write(w => ReportHtml.Write(soak.Document(), w));
+                    type = "text/html; charset=utf-8";
+                    break;
+                case (SoakView soak, "pdf"):
+                    ReportPdf.Write(soak.Document(), output);
+                    type = "application/pdf";
+                    break;
+                case (InventoryView inventory, null or "csv"):
+                    Write(w => DeviceInventory.WriteCsv(w, inventory.Devices));
+                    type = "text/csv; charset=utf-8";
+                    break;
+                case (InventoryView inventory, "xlsx"):
+                    DeviceInventory.WriteXlsx(output, inventory.Devices);
+                    type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+                    break;
+                default:
+                    throw job.State == "running" ? new ApiException(StatusCodes.Status409Conflict, $"{id} is still running.") : new ArgumentException(job.Result switch
+                    {
+                        TestReport => "format is junit (default), html or pdf.",
+                        SoakView => "format is junit (default), csv, html or pdf.",
+                        InventoryView => "format is csv (default) or xlsx.",
+                        _ => $"{id} has no report ({job.Kind}, {job.State}).",
+                    });
+            }
+
+            return Results.Bytes(output.ToArray(), type, f is "pdf" or "xlsx" ? $"{id}.{f}" : null);
         });
     }
 

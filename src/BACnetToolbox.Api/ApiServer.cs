@@ -148,6 +148,7 @@ public sealed class ApiServer : IAsyncDisposable
         ScheduleEndpoints.Map(app, server);
         FileEndpoints.Map(app, server);
         TestEndpoints.Map(app, server);
+        SiteEndpoints.Map(app, server);
         McpServer.Map(app, server);
         server.Hook();
         try

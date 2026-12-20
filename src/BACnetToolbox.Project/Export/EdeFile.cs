@@ -210,6 +210,16 @@ public static class EdeFile
         return rows;
     }
 
+    /// <summary>A device's name and point list; COV is marked when the device claims SubscribeCOV.</summary>
+    public static async Task<(string Name, IReadOnlyList<EdeRow> Rows)> ReadDeviceAsync(DeviceExplorer explorer, BacnetAddress address, ObjectIdentifier device,
+        IProgress<(int Done, int Total)>? progress = null, CancellationToken ct = default)
+    {
+        var top = await explorer.ReadPropertiesAsync(address, device, [PropertyIdentifier.ObjectName, PropertyIdentifier.ProtocolServicesSupported], ct).ConfigureAwait(false);
+        var name = top.FirstOrDefault(r => r.Property == PropertyIdentifier.ObjectName)?.Value is [BacnetValue.CharacterStringValue s] ? s.Value.Value : $"Device {device.Instance}";
+        var cov = top.FirstOrDefault(r => r.Property == PropertyIdentifier.ProtocolServicesSupported)?.Value is [BacnetValue.BitStringValue bits] && bits.Value.Count > 5 && bits.Value[5];
+        return (name, await FromDeviceAsync(explorer, address, device, cov, progress, ct).ConfigureAwait(false));
+    }
+
     private static readonly HashSet<ObjectType> CovTypes =
     [
         ObjectType.AnalogInput, ObjectType.AnalogOutput, ObjectType.AnalogValue, ObjectType.BinaryInput, ObjectType.BinaryOutput, ObjectType.BinaryValue,

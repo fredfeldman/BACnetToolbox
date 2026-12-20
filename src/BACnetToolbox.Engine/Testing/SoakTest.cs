@@ -2,6 +2,8 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using BACnetToolbox.Engine.Application;
+using BACnetToolbox.Engine.Compliance;
+using BACnetToolbox.Engine.Explorer;
 using BACnetToolbox.Engine.Network;
 using BACnetToolbox.Protocol;
 using BACnetToolbox.Protocol.Services;
@@ -22,6 +24,9 @@ public sealed record SoakOptions
 
     /// <summary>On MS/TP: our node's token counter. Its rate per minute gives the token-rotation trend.</summary>
     public Func<long>? TokensReceived { get; init; }
+
+    /// <summary>Runs each read, e.g. to wait for a turn at the device. The waiting is not part of the latency.</summary>
+    public Func<Func<Task>, CancellationToken, Task>? Around { get; init; }
 }
 
 /// <param name="Minute">Minutes since the start (0-based).</param>
@@ -136,13 +141,19 @@ public sealed class SoakTest(BacnetClient client, BacnetAddress at, ObjectIdenti
                         break;
                     }
 
-                    var watch = Stopwatch.StartNew();
+                    var watch = new Stopwatch();
+                    async Task ReadAsync()
+                    {
+                        watch.Start();
+                        await client.ReadPropertyAsync(at, obj, prop, null, ct).ConfigureAwait(false);
+                        watch.Stop();
+                    }
+
                     requests++;
                     mReq++;
                     try
                     {
-                        await client.ReadPropertyAsync(at, obj, prop, null, ct).ConfigureAwait(false);
-                        watch.Stop();
+                        await (options.Around is { } around ? around(ReadAsync, ct) : ReadAsync()).ConfigureAwait(false);
                         ok++;
                         mOk++;
                         all.Add(watch.Elapsed.TotalMilliseconds);
@@ -247,6 +258,34 @@ public sealed class SoakTest(BacnetClient client, BacnetAddress at, ObjectIdenti
         all.Sort();
         return new SoakResult(clock.Elapsed, requests, ok, errors, rejects, aborts, timeouts,
             Pct(all, 50), Pct(all, 90), Pct(all, 95), Pct(all, 99), all.Count > 0 ? all[^1] : 0, covCount, covFailures, errorCounts, minutes);
+    }
+
+    /// <summary>"av:1" (its Present_Value) or "av:1 status-flags".</summary>
+    public static (ObjectIdentifier Object, PropertyIdentifier Property) ParsePoint(string text)
+    {
+        var parts = (text ?? "").Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return parts.Length == 0 ? throw new FormatException("An empty point; give e.g. av:1 or \"av:1 status-flags\".")
+            : (BacnetParse.ParseObject(parts[0]), parts.Length > 1 ? BacnetParse.ParseProperty(parts[1]) : PropertyIdentifier.PresentValue);
+    }
+
+    public static string Name((ObjectIdentifier Object, PropertyIdentifier Property) point) =>
+        $"{BacnetNames.Of(point.Object.Type)}:{point.Object.Instance} {BacnetNames.Of(point.Property)}";
+
+    /// <summary>What to read when no points are named: Present_Value of up to 10 objects, else the device's System_Status.</summary>
+    public static async Task<IReadOnlyList<(ObjectIdentifier Object, PropertyIdentifier Property)>> DefaultPointsAsync(BacnetClient client, BacnetAddress at, ObjectIdentifier device, CancellationToken ct = default)
+    {
+        var objects = await new DeviceExplorer(client).ReadObjectListAsync(at, device, null, ct).ConfigureAwait(false);
+        var points = objects.Where(o => ObjectRequirements.PresentValueKind(o.Type) != ValueKind.Any).Take(10).Select(o => (o, PropertyIdentifier.PresentValue)).ToList();
+        return points.Count > 0 ? points : [(device, PropertyIdentifier.SystemStatus)];
+    }
+
+    /// <summary>The run as one check (success rate against a minimum), for JUnit.</summary>
+    public static ComplianceReport ToReport(SoakResult result, string device, string address, DateTime startedUtc, double minSuccess)
+    {
+        var detail = string.Create(CultureInfo.InvariantCulture, $"{result.SuccessRate:P3} of {result.Requests} answered; p99 {result.P99Ms:0.0} ms");
+        var check = new CheckResult("soak.success-rate", "Soak", string.Create(CultureInfo.InvariantCulture, $"At least {minSuccess:P1} of requests answered"), "soak",
+            result.SuccessRate >= minSuccess ? CheckStatus.Pass : CheckStatus.Fail, detail, result.Elapsed);
+        return new ComplianceReport(device, address, startedUtc, result.Elapsed, [check]);
     }
 
     /// <summary>Nearest-rank percentile of a sorted list.</summary>

@@ -333,6 +333,26 @@ internal static class McpTools
             a => new(HttpMethods.Post, $"{B}/devices/{a.UInt("device")}/test-sequence", QueryString.Empty,
                 Body(new JsonObject { ["sequence"] = a.Optional("sequence"), ["yaml"] = a.OptionalString("yaml"), ["variables"] = a.Optional("variables"), ["confirm"] = a.Bool("confirm") ?? false }))),
 
+        new("take_inventory", "Inventory the site",
+            "Reads name, vendor, model, firmware, versions, location and object count of every device heard, as a job (follow it with get_job). Run discover first. With previous_job (or previous, the JSON of an earlier inventory) the result's changes list devices added, missing or no longer answering, and fields that differ.",
+            ApiLevel.Read, true, false, true, true,
+            Schema("""{"low":{"type":"integer","description":"Lowest device instance"},"high":{"type":"integer","description":"Highest device instance"},"previous_job":{"type":"string","description":"Id of a finished inventory job, e.g. inventory-2"},"previous":{"type":"object","description":"An earlier inventory's JSON"} }"""),
+            a => new(HttpMethods.Post, $"{B}/inventory", QueryString.Empty,
+                Body(new JsonObject { ["low"] = a.Int("low"), ["high"] = a.Int("high"), ["previousJob"] = a.OptionalString("previous_job"), ["previous"] = a.Optional("previous") }))),
+
+        new("export_ede", "Export an EDE point list",
+            "A device's point list as an EDE 2.3 file (semicolon CSV): names, types, descriptions, limits, units, settable and COV. Reads every object, so it can take a while.",
+            ApiLevel.Read, true, false, true, true,
+            Schema($$"""{"device":{{Device}},"project":{"type":"string","description":"PROJECT_NAME in the header; default the device name"} }""", "device"),
+            a => new(HttpMethods.Get, $"{B}/devices/{a.UInt("device")}/ede", Query(("project", a.OptionalString("project"))))),
+
+        new("run_soak_test", "Run a soak test",
+            "Reads a device over and over for a time, as a job: success rate, latency percentiles, errors and a per-minute table. Follow it with get_job; cancel_job ends it early and keeps the numbers. cov also holds subscriptions during the run and needs the write level.",
+            ApiLevel.Read, false, false, true, true,
+            Schema($$"""{"device":{{Device}},"duration":{"type":"string","description":"e.g. 30s, 10m (default) or 8h; at most 24h"},"interval":{"type":"string","description":"Pause between rounds, default 1s"},"points":{"type":"array","items":{"type":"string"},"description":"e.g. av:1 or av:1 status-flags; default up to 10 present values"},"cov":{"type":"array","items":{"type":"string"},"description":"Objects to subscribe to"},"min_success":{"type":"number","description":"Success rate needed to pass, 0 to 1, default 0.99"} }""", "device"),
+            a => new(HttpMethods.Post, $"{B}/devices/{a.UInt("device")}/soak", QueryString.Empty,
+                Body(new JsonObject { ["duration"] = a.OptionalString("duration"), ["interval"] = a.OptionalString("interval"), ["points"] = a.Optional("points"), ["cov"] = a.Optional("cov"), ["minSuccess"] = a.Optional("min_success") }))),
+
         new("acknowledge_alarm", "Acknowledge an alarm",
             "Acknowledges an object's event transition (AcknowledgeAlarm) with the time stamp the device reports: the first unacknowledged one, or the one named. The device records who acknowledged it and tells its other recipients, so ask the person first.",
             ApiLevel.Write, false, false, false, true,

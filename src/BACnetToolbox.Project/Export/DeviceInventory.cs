@@ -132,10 +132,15 @@ public static class DeviceInventory
     /// </summary>
     public static void WriteXlsx(string path, IEnumerable<SiteDevice> devices, string sheetName = "Devices")
     {
+        using var file = File.Create(path);
+        WriteXlsx(file, devices, sheetName);
+    }
+
+    public static void WriteXlsx(Stream stream, IEnumerable<SiteDevice> devices, string sheetName = "Devices")
+    {
         var rows = new List<IReadOnlyList<string>> { Columns };
         rows.AddRange(devices.Select(Cells));
-        using var file = File.Create(path);
-        WriteXlsx(file, rows, sheetName, numericColumns: new HashSet<int> { 0, 3, 4, 9, 10, 12 });
+        WriteXlsx(stream, rows, sheetName, numericColumns: new HashSet<int> { 0, 3, 4, 9, 10, 12 });
     }
 
     public static void WriteXlsx(Stream stream, IReadOnlyList<IReadOnlyList<string>> rows, string sheetName, IReadOnlySet<int> numericColumns)
