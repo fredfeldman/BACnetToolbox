@@ -1838,6 +1838,24 @@
                                 <TextBlock Text="{Binding StatusText}" Margin="3,2" TextWrapping="Wrap" FontWeight="SemiBold" />
                             </StackPanel>
                         </GroupBox>
+                        <GroupBox Header="Simulators and sites clients started (they stop with the API)" Margin="3" DockPanel.Dock="Bottom" MaxHeight="220">
+                            <DockPanel>
+                                <WrapPanel DockPanel.Dock="Top">
+                                    <Button Content="Stop" Command="{Binding StopSimulatorCommand}" ToolTip="Stop the selected simulated device or emulated site now; the client that started it is not asked." />
+                                </WrapPanel>
+                                <DataGrid ItemsSource="{Binding Simulators}" SelectedItem="{Binding SelectedSimulator}" AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column" AutomationProperties.Name="API simulators">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="Id" Binding="{Binding Value.Key}" />
+                                        <DataGridTextColumn Header="What" Binding="{Binding Value.What}" />
+                                        <DataGridTextColumn Header="Address" Binding="{Binding Value.Address}" />
+                                        <DataGridTextColumn Header="Level" Binding="{Binding Value.Level}" />
+                                        <DataGridTextColumn Header="Started by" Binding="{Binding Value.StartedBy}" />
+                                        <DataGridTextColumn Header="Started" Binding="{Binding Value.Started}" />
+                                        <DataGridTextColumn Header="Requests" Binding="{Binding Value.Requests}" Width="*" />
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </DockPanel>
+                        </GroupBox>
                         <GroupBox Header="Clients (by the name they send in X-Client-Name, and their address)" Margin="3">
                             <DockPanel>
                                 <WrapPanel DockPanel.Dock="Top">

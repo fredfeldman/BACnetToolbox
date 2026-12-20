@@ -163,6 +163,8 @@ public sealed class SiteRunner : IAsyncDisposable
     private readonly List<IAsyncDisposable> _ports = [];
     private readonly Dictionary<string, DeviceProfile> _templates = [];
     private Func<SimulatedDevice, DeviceProfile, Task>? _started;
+    private Func<string, DeviceProfile> _load = null!;
+    private Func<SimDeviceOptions, SimDeviceOptions>? _adjust;
 
     private SiteRunner()
     {
@@ -184,9 +186,16 @@ public sealed class SiteRunner : IAsyncDisposable
     /// Start a site. <paramref name="openIp"/> opens the B/IP port for a router's UDP port. Profiles are read
     /// once per file and copied per device.
     /// </summary>
-    public static async Task<SiteRunner> StartAsync(SiteProject site, string folder, Func<int, CancellationToken, Task<IDatalinkPort>> openIp, ReplayMode replay = ReplayMode.Off, Action<string>? log = null, Func<SimulatedDevice, DeviceProfile, Task>? started = null, CancellationToken cancellationToken = default)
+    public static Task<SiteRunner> StartAsync(SiteProject site, string folder, Func<int, CancellationToken, Task<IDatalinkPort>> openIp, ReplayMode replay = ReplayMode.Off, Action<string>? log = null, Func<SimulatedDevice, DeviceProfile, Task>? started = null, CancellationToken cancellationToken = default) =>
+        StartAsync(site, name => DeviceProfile.Load(Path.Combine(folder, name)), openIp, replay, log, started, null, cancellationToken);
+
+    /// <summary>
+    /// Start a site whose profiles come from <paramref name="profile"/>, by the name the site gives them (the API
+    /// sends them with the site, so nothing is read from disk). Each name is asked for once.
+    /// </summary>
+    public static async Task<SiteRunner> StartAsync(SiteProject site, Func<string, DeviceProfile> profile, Func<int, CancellationToken, Task<IDatalinkPort>> openIp, ReplayMode replay = ReplayMode.Off, Action<string>? log = null, Func<SimulatedDevice, DeviceProfile, Task>? started = null, Func<SimDeviceOptions, SimDeviceOptions>? adjust = null, CancellationToken cancellationToken = default)
     {
-        var runner = new SiteRunner { _started = started };
+        var runner = new SiteRunner { _started = started, _load = profile, _adjust = adjust };
         if (log is not null)
         {
             runner.Log += log;
@@ -211,7 +220,7 @@ public sealed class SiteRunner : IAsyncDisposable
                 var routerPorts = new List<RouterPort> { new(ip, site.IpNetwork) };
                 foreach (var net in r.Networks)
                 {
-                    var profiles = runner.Expand(net, folder).ToList();
+                    var profiles = runner.Expand(net).ToList();
                     foreach (var p in profiles.Where(p => !instances.Add(p.Device.Instance)))
                     {
                         throw new InvalidDataException($"Device instance {p.Device.Instance} is in the site twice.");
@@ -236,16 +245,16 @@ public sealed class SiteRunner : IAsyncDisposable
         return runner;
     }
 
-    private IEnumerable<DeviceProfile> Expand(SiteNetwork net, string folder)
+    private IEnumerable<DeviceProfile> Expand(SiteNetwork net)
     {
         foreach (var file in net.Devices)
         {
-            yield return Template(Path.Combine(folder, file));
+            yield return Template(file);
         }
 
         foreach (var c in net.Copies)
         {
-            var template = Template(Path.Combine(folder, c.Profile));
+            var template = Template(c.Profile);
             for (var i = 0; i < c.Count; i++)
             {
                 var instance = c.FirstInstance + (uint)i;
@@ -257,12 +266,11 @@ public sealed class SiteRunner : IAsyncDisposable
         }
     }
 
-    private DeviceProfile Template(string path)
+    private DeviceProfile Template(string name)
     {
-        var full = Path.GetFullPath(path);
-        if (!_templates.TryGetValue(full, out var p))
+        if (!_templates.TryGetValue(name, out var p))
         {
-            _templates[full] = p = DeviceProfile.Load(full);
+            _templates[name] = p = _load(name);
         }
 
         return p;
@@ -308,7 +316,7 @@ public sealed class SiteRunner : IAsyncDisposable
         {
             var p = profiles[i];
             // With announcing on, the runner spreads the I-Ams out below instead of 200 at once.
-            var device = p.CreateDevice(new NetworkLayer(attach(i, p)), replay, announce: false);
+            var device = p.CreateDevice(new NetworkLayer(attach(i, p)), replay, announce: false, adjust: _adjust);
             _devices.Add(device);
             await device.StartAsync(ct).ConfigureAwait(false);
             if (_started is not null)

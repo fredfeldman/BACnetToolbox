@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using BACnetToolbox.Api;
 using BACnetToolbox.Engine.Application;
+using BACnetToolbox.Engine.Emulation;
 using BACnetToolbox.Hosting;
 using BACnetToolbox.Transport.Bip;
 
@@ -65,9 +66,11 @@ public sealed class ApiSimulatorTests : IAsyncLifetime
     }
 
     /// <summary>Who-Is to the simulator's own address, as a client would find it; true when it answered.</summary>
-    private async Task<bool> DiscoverAsync(string address, uint instance)
+    private async Task<bool> DiscoverAsync(string address, uint instance) => (await FoundAsync(new { seconds = 0.5, address })).Contains(instance);
+
+    private async Task<List<uint>> FoundAsync(object request)
     {
-        var accepted = await JsonAsync(await _http.PostAsJsonAsync("discover", new { seconds = 0.5, address }));
+        var accepted = await JsonAsync(await _http.PostAsJsonAsync("discover", request));
         var id = accepted.GetProperty("id").GetString();
         JsonElement job;
         do
@@ -77,7 +80,7 @@ public sealed class ApiSimulatorTests : IAsyncLifetime
         }
         while (job.GetProperty("state").GetString() == "running");
 
-        return job.GetProperty("result").GetProperty("devices").EnumerateArray().Any(d => d.GetProperty("instance").GetUInt32() == instance);
+        return [.. job.GetProperty("result").GetProperty("devices").EnumerateArray().Select(d => d.GetProperty("instance").GetUInt32())];
     }
 
     private async Task<JsonElement> ReadAsync(uint device, string obj) =>
@@ -151,6 +154,84 @@ public sealed class ApiSimulatorTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task An_emulated_device_and_a_whole_site_run_without_scripts()
+    {
+        DeviceProfile template;
+        await using (var real = await EmulationTests.Host.SimulatorAsync("av:2,bv:1", 9100))
+        {
+            template = await real.CloneAsync(new CloneOptions { LatencySamples = 0 });
+        }
+
+        template.Behaviour!.LatencyMs = null;
+        var json = JsonElement.Parse(template.ToJson());
+        var emulated = await StartAsync(new { @interface = "127.0.0.1", instance = 4630, name = "Copy of 9100", emulation = json });
+        var id = emulated.GetProperty("id").GetString();
+        Assert.Equal(("emulated device", 4630u, "Copy of 9100"), (emulated.GetProperty("kind").GetString(), emulated.GetProperty("instance").GetUInt32(), emulated.GetProperty("name").GetString()));
+        Assert.True(await DiscoverAsync(emulated.GetProperty("address").GetString()!, 4630));
+        Assert.Equal(21f, (await ReadAsync(4630, "av:1")).GetProperty("values")[0].GetProperty("value").GetSingle());
+        Assert.Contains("\"instance\": 4630", await _http.GetStringAsync($"simulators/{id}/profile"), StringComparison.Ordinal);
+
+        // Scripts never run here, and the forms do not mix.
+        var scripted = template.Copy();
+        scripted.Script = "Log(\"hi\");";
+        foreach (var bad in new object[]
+        {
+            new { @interface = "127.0.0.1", emulation = JsonElement.Parse(scripted.ToJson()) },
+            new { @interface = "127.0.0.1", emulation = json, objects = "av:1" },
+            new { @interface = "127.0.0.1", emulation = json, replay = "first" },
+            new { @interface = "127.0.0.1", emulation = json, password = "x" },
+            new { @interface = "127.0.0.1", emulation = "text" },
+        })
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, (await _http.PostAsJsonAsync("simulators", bad)).StatusCode);
+        }
+
+        // A site: one router on a free port, two networks of copies; found through the router.
+        var site = new SiteProject
+        {
+            Name = "Bench site",
+            Announce = false,
+            Routers = [new SiteRouter { Port = 0, Networks = [
+                new SiteNetwork { Network = 200, Copies = [new SiteCopies { Profile = "vav", Count = 3, FirstInstance = 4700, Name = "VAV {instance}" }] },
+                new SiteNetwork { Network = 201, Devices = ["vav"] }] }],
+        };
+        var siteJson = JsonElement.Parse(System.Text.Json.JsonSerializer.Serialize(site, SiteProject.Json));
+        var profiles = new Dictionary<string, JsonElement> { ["vav"] = json };
+        Assert.Equal(HttpStatusCode.Forbidden, (await _http.PostAsJsonAsync("sites", new { @interface = "192.0.2.1", site = siteJson, profiles })).StatusCode);
+        foreach (var bad in new object[]
+        {
+            new { @interface = "127.0.0.1", site = siteJson },
+            new { @interface = "127.0.0.1", site = siteJson, profiles = new Dictionary<string, JsonElement> { ["vav"] = JsonElement.Parse(scripted.ToJson()) } },
+            new { @interface = "127.0.0.1", site = JsonElement.Parse("""{"routers":[{"port":0,"networks":[{"network":5,"kind":"serial","devices":["vav"]}]}]}"""), profiles },
+            new { @interface = "127.0.0.1", site = JsonElement.Parse("""{"routers":[]}"""), profiles },
+        })
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, (await _http.PostAsJsonAsync("sites", bad)).StatusCode);
+        }
+
+        var started = await _http.PostAsJsonAsync("sites", new { @interface = "127.0.0.1", site = siteJson, profiles });
+        var running = await JsonAsync(started);
+        Assert.True(started.StatusCode == HttpStatusCode.Created, running.GetRawText());
+        var siteId = running.GetProperty("id").GetString();
+        var router = running.GetProperty("routers")[0].GetProperty("address").GetString()!;
+        Assert.Equal([4700u, 4701u, 4702u, 9100u], running.GetProperty("devices").EnumerateArray().Select(d => d.GetProperty("instance").GetUInt32()).Order());
+        Assert.Equal([4700u, 4701u, 4702u, 9100u], (await FoundAsync(new { seconds = 1, address = router, network = 65535 })).Order());
+        Assert.Equal([9100u], await FoundAsync(new { seconds = 1, address = router, network = 201 }));
+        Assert.Equal(HttpStatusCode.BadRequest, (await _http.PostAsJsonAsync("discover", new { network = 0 })).StatusCode);
+
+        var set = await _http.PutAsJsonAsync($"sites/{siteId}/devices/4701/objects/av:2/properties/present-value", new { value = 33 });
+        Assert.Equal(HttpStatusCode.OK, set.StatusCode);
+        Assert.Equal(33f, (await ReadAsync(4701, "av:2")).GetProperty("values")[0].GetProperty("value").GetSingle());
+        Assert.Equal(HttpStatusCode.NotFound, (await _http.PutAsJsonAsync($"sites/{siteId}/devices/4799/objects/av:2/properties/pv", new { value = 1 })).StatusCode);
+        Assert.True((await JsonAsync(await _http.GetAsync($"sites/{siteId}"))).GetProperty("requests").GetInt64() > 0);
+
+        Assert.Equal(HttpStatusCode.OK, (await _http.DeleteAsync($"sites/{siteId}")).StatusCode);
+        Assert.Equal(0, (await JsonAsync(await _http.GetAsync("sites"))).GetArrayLength());
+        Assert.Empty(await FoundAsync(new { seconds = 0.5, address = router, network = 65535 }));
+        Assert.Contains("start emulated site \\u0022Bench site\\u0022 on 127.0.0.1: 4 devices behind 1 router(s)", File.ReadAllText(_auditPath), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Simulators_stop_with_the_api()
     {
         await RestartAsync(ApiLevel.DeviceControl);
@@ -210,9 +291,10 @@ public sealed class ApiSimulatorTests : IAsyncLifetime
         Assert.Equal(id, (await CallAsync("get_simulator", new { id })).GetProperty("id").GetString());
         await CallAsync("stop_simulator", new { id });
         Assert.Equal(0, (await CallAsync("list_simulators", new { })).GetArrayLength());
+        Assert.Equal(0, (await CallAsync("list_sites", new { })).GetArrayLength());
     }
 
     private static readonly string[] UnknownProperty = ["service=read-property object=av:1 error=property:unknown-property"];
     private static readonly string[] Delay = ["service=read-property every=2 delay=10"];
-    private static readonly string[] Tools = ["list_simulators", "get_simulator", "start_simulator", "set_simulator_faults", "set_simulator_value", "stop_simulator"];
+    private static readonly string[] Tools = ["list_sites", "get_site", "start_site", "set_site_value", "stop_site", "list_simulators", "get_simulator", "start_simulator", "set_simulator_faults", "set_simulator_value", "stop_simulator"];
 }

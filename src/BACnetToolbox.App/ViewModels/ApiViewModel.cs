@@ -20,6 +20,9 @@ public sealed record ApiLevelChoice(ApiLevel Level, string Display)
 
 public sealed record ApiClientRow(string Key, string Name, string Address, string FirstSeen, string LastSeen, long Requests, int EventStreams);
 
+/// <summary>A simulated device or emulated site a client started, in the API tab's list.</summary>
+public sealed record ApiSimulatorRow(string Key, string What, string Address, string Level, string StartedBy, string Started, long Requests);
+
 /// <summary>
 /// The API tab: the integration API inside the window, sharing its connection. Off until the user starts it;
 /// loopback unless the user picks a network (then TLS, after asking). Read only unless the user picks a higher
@@ -68,6 +71,27 @@ public sealed partial class ApiViewModel : ObservableObject
         : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BACnetToolbox", "api-audit.jsonl");
 
     public ObservableCollection<LiveRow<ApiClientRow>> Clients { get; } = [];
+
+    /// <summary>Simulated devices and emulated sites started by clients; they stop with the API.</summary>
+    public ObservableCollection<LiveRow<ApiSimulatorRow>> Simulators { get; } = [];
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(StopSimulatorCommand))]
+    private LiveRow<ApiSimulatorRow>? _selectedSimulator;
+
+    private bool CanStopSimulator() => SelectedSimulator is not null && IsRunning;
+
+    /// <summary>The person at the app stops a simulator or site a client started (written to the log).</summary>
+    [RelayCommand(CanExecute = nameof(CanStopSimulator))]
+    private Task StopSimulatorAsync() => _main.RunAsync("Stop simulator", async () =>
+    {
+        if (_server is { } server && SelectedSimulator is { } row)
+        {
+            await server.Simulators.StopAnyAsync(row.Value.Key);
+            _main.Write($"API: stopped {row.Value.Key} ({row.Value.What}), started by {row.Value.StartedBy}.");
+            Refresh();
+        }
+    });
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(StartCommand))]
@@ -176,6 +200,7 @@ public sealed partial class ApiViewModel : ObservableObject
         await server.DisposeAsync();
         IsRunning = false;
         Clients.Clear();
+        Simulators.Clear();
         Address = "";
         Fingerprint = "";
         AuditPath = "";
@@ -261,6 +286,11 @@ public sealed partial class ApiViewModel : ObservableObject
             c.Key, c.Name, c.Address, c.FirstSeenUtc.ToLocalTime().ToString("HH:mm:ss", CultureInfo.CurrentCulture),
             c.LastSeenUtc.ToLocalTime().ToString("HH:mm:ss", CultureInfo.CurrentCulture), c.Requests, c.OpenStreams)).ToList();
         LiveList.Sync(Clients, rows, r => r.Key);
+        static string Time(DateTime utc) => utc.ToLocalTime().ToString("HH:mm:ss", CultureInfo.CurrentCulture);
+        var sims = server.Simulators.All().Select(s => new ApiSimulatorRow(s.Id, $"{s.Kind} {s.Instance}", s.Address, ApiServer.LevelName(s.Level), s.StartedBy, Time(s.StartedUtc), s.Device.RequestsReceived))
+            .Concat(server.Simulators.Sites().Select(s => new ApiSimulatorRow(s.Id, $"site \"{s.Name}\", {s.Runner.Devices.Count} devices", string.Join(", ", s.Routers), ApiServer.LevelName(s.Level), s.StartedBy, Time(s.StartedUtc), s.Runner.RequestsReceived)))
+            .ToList();
+        LiveList.Sync(Simulators, sims, r => r.Key);
         var streams = rows.Sum(r => r.EventStreams);
         var level = server.Options.Level switch { ApiLevel.Write => ", writes", ApiLevel.DeviceControl => ", device control", _ => "" };
         Indicator = $"API on{(server.Options.Listen.Equals(IPAddress.Loopback) ? "" : " (network)")}{level}: {rows.Count} client{(rows.Count == 1 ? "" : "s")}{(streams > 0 ? $", {streams} event stream{(streams == 1 ? "" : "s")}" : "")}";

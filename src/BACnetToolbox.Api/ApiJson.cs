@@ -21,7 +21,8 @@ public sealed record NetworkView(string Name, string Address, int PrefixLength, 
 public sealed record ConnectRequest(string? Datalink, string? Interface, int? Port, string? Bbmd);
 
 /// <summary>POST /discover: an instance range (both or neither), how long to listen, and optionally a device address for a directed Who-Is.</summary>
-public sealed record DiscoverRequest(uint? Low, uint? High, double? Seconds, string? Address);
+/// <summary>POST /discover: network sends the Who-Is to the devices on that network (65535: every network) behind address, or behind every router.</summary>
+public sealed record DiscoverRequest(uint? Low, uint? High, double? Seconds, string? Address, ushort? Network = null);
 
 /// <summary>The result of a discovery job.</summary>
 public sealed record DiscoverResult(IReadOnlyList<DeviceView> Devices, IReadOnlyList<RouterView> Routers);
@@ -378,10 +379,14 @@ public sealed record SoakView(string Title, string Device, string Address, DateT
     }
 }
 
-/// <summary>POST /simulators: B/IP on a named interface; objects as "ai:2,av:1", or a profile's JSON (bactb sim --save).</summary>
+/// <summary>
+/// POST /simulators: B/IP on a named interface; objects as "ai:2,av:1", a simulator profile's JSON (bactb sim --save), or
+/// emulation, a device profile (.bacdev.json) without a script, with replay and noLatency.
+/// </summary>
 public sealed record SimulatorRequest(string? Interface = null, int? Port = null, uint? Instance = null, string? Name = null, string? Objects = null,
     System.Text.Json.JsonElement? Profile = null, IReadOnlyList<string>? Faults = null, string? IpFaults = null, bool? IamToAsker = null, string? Password = null,
-    int? MaxApdu = null, string? Segmentation = null, bool Unconfigured = false, string? Serial = null, bool AllowDeleteAll = false, bool Confirm = false);
+    int? MaxApdu = null, string? Segmentation = null, bool Unconfigured = false, string? Serial = null, bool AllowDeleteAll = false, bool Confirm = false,
+    System.Text.Json.JsonElement? Emulation = null, string? Replay = null, bool NoLatency = false);
 
 /// <summary>PUT /simulators/{id}/faults: each field given replaces what the simulator has; iamMaxApdu 0 announces the real one.</summary>
 public sealed record SimulatorFaultsRequest(IReadOnlyList<string>? Faults = null, string? IpFaults = null, bool? Offline = null, uint? IamMaxApdu = null,
@@ -391,6 +396,19 @@ public sealed record SimulatorFaultsRequest(IReadOnlyList<string>? Faults = null
 public sealed record SimulatorValueRequest(System.Text.Json.JsonElement Value, string? Type = null, bool Confirm = false);
 
 /// <summary>A simulator the API started. level is what starting, changing and stopping it needs; log only from GET /simulators/{id}.</summary>
-public sealed record SimulatorView(string Id, uint Instance, string Name, string Address, string Interface, int Port, string Level, string StartedBy, DateTime StartedUtc,
+public sealed record SimulatorView(string Id, string Kind, uint Instance, string Name, string Address, string Interface, int Port, string Level, string StartedBy, DateTime StartedUtc,
     int Objects, long Requests, long FaultsInjected, int CovSubscriptions, long CovNotifications, IReadOnlyList<string> Faults, string? IpFaults,
     bool Offline, uint? IamMaxApdu, string? IamSegmentation, long FramesCorrupted, IReadOnlyList<string>? Log);
+
+/// <summary>POST /sites: a site.json and each device profile it names, by that name (nothing is read from disk).</summary>
+public sealed record SiteRequest(string? Interface = null, System.Text.Json.JsonElement? Site = null,
+    IReadOnlyDictionary<string, System.Text.Json.JsonElement>? Profiles = null, bool Confirm = false);
+
+/// <summary>An emulated site the API started; log only from GET /sites/{id}.</summary>
+public sealed record SiteView(string Id, string Name, string Interface, string Level, string StartedBy, DateTime StartedUtc,
+    IReadOnlyList<SiteRouterView> Routers, IReadOnlyList<SiteDeviceView> Devices, long Requests, IReadOnlyList<string>? Log);
+
+/// <summary>A site's router: its B/IP address (discover the site there) and the messages it forwarded.</summary>
+public sealed record SiteRouterView(string Address, long Forwarded);
+
+public sealed record SiteDeviceView(uint Instance, string Name, long Requests);

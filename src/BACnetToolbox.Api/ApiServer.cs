@@ -183,6 +183,9 @@ public sealed class ApiServer : IAsyncDisposable
         return server;
     }
 
+    /// <summary>read, write or device-control, as the API writes levels.</summary>
+    public static string LevelName(ApiLevel level) => ApiEndpoints.Name(level);
+
     public static string Describe(ApiLevel level) => level switch
     {
         ApiLevel.Read => "read only: nothing on a device can change",

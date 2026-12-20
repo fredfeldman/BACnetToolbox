@@ -106,6 +106,11 @@ internal static class ApiEndpoints
         api.MapPost("/discover", (HttpContext ctx, DiscoverRequest? body) =>
         {
             body ??= new DiscoverRequest(null, null, null, null);
+            if (body.Network is 0)
+            {
+                throw new ArgumentException("network is 1 to 65535 (65535: every network).");
+            }
+
             _ = session.ConnectedClient;
             if (body.Low is null != body.High is null)
             {
@@ -123,13 +128,19 @@ internal static class ApiEndpoints
                 throw new ApiException(StatusCodes.Status409Conflict, $"A discovery is already running: {running.Id}.");
             }
 
-            server.Audit(ctx, $"discover{(body.Low is { } lo ? $" {lo}–{body.High}" : "")}{(body.Address is { } a ? $" at {a}" : "")}, {seconds.ToString(CultureInfo.InvariantCulture)} s");
+            server.Audit(ctx, $"discover{(body.Low is { } lo ? $" {lo}–{body.High}" : "")}{(body.Address is { } a ? $" at {a}" : "")}{(body.Network is { } n ? $" on network {n}" : "")}, {seconds.ToString(CultureInfo.InvariantCulture)} s");
             var job = server.Jobs.Start("discover", async (job, ct) =>
             {
                 BacnetAddress? destination = null;
                 if (!string.IsNullOrWhiteSpace(body.Address))
                 {
                     destination = new BacnetAddress(await LinkAddress.ParseAsync(session.ConnectedClient.Network.Port, body.Address.Trim(), ct));
+                }
+
+                // A network number: a router (at address, or any router) passes the Who-Is on to the devices behind it.
+                if (body.Network is { } network)
+                {
+                    destination = BacnetAddress.RemoteBroadcast(network, destination?.Mac);
                 }
 
                 job.Report(null, null, $"listening {seconds.ToString(CultureInfo.InvariantCulture)} s");

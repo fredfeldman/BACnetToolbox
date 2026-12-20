@@ -491,11 +491,17 @@ public sealed class DeviceProfile
 
     /// <summary>
     /// An emulated device on <paramref name="network"/> built from this profile, with its recorded behaviour, faults
-    /// and (with <paramref name="replay"/>) its recorded replies answered first.
+    /// and (with <paramref name="replay"/>) its recorded replies answered first. <paramref name="adjust"/> changes
+    /// the device options the profile gives (the API answers Who-Is to the asker, for example).
     /// </summary>
-    public SimulatedDevice CreateDevice(NetworkLayer network, ReplayMode replay = ReplayMode.Off, int? seed = null, bool announce = true)
+    public SimulatedDevice CreateDevice(NetworkLayer network, ReplayMode replay = ReplayMode.Off, int? seed = null, bool announce = true, Func<SimDeviceOptions, SimDeviceOptions>? adjust = null)
     {
         var options = BuildOptions() with { AnnounceOnStart = announce };
+        if (adjust is not null)
+        {
+            options = adjust(options);
+        }
+
         if (seed is { } s)
         {
             options = options with { Seed = s };
