@@ -242,6 +242,54 @@ class Api:
         self._job("POST", f"devices/{instance}/restore",
                   {"backup": backup, "password": password, "otherDevice": other_device, "confirm": True}, timeout, on_message)
 
+    # -- inventory, point lists and tests --------------------------------------------------------------------
+
+    def inventory(self, previous: Optional[dict] = None, low: Optional[int] = None, high: Optional[int] = None,
+                  timeout: float = 1800) -> dict:
+        """Details of every device heard (discover first). Returns the finished job: result has taken, devices and, when
+        previous (an earlier result) is given, changes: [{instance, change, field, before, after, text}]."""
+        return self._job("POST", "inventory", {"previous": previous, "low": low, "high": high}, timeout)
+
+    def ede(self, instance: int, project: Optional[str] = None, timeout: float = 600) -> bytes:
+        """The device's point list as an EDE file (semicolon CSV)."""
+        with self._open("GET", f"devices/{instance}/ede", query={"project": project}, timeout=timeout) as response:
+            return response.read()
+
+    def compliance(self, instance: int, timeout: float = 1800, on_message: Optional[Callable[[dict], None]] = None, **options: Any) -> dict:
+        """The compliance check (write level). Returns the finished job: result has passed, the counts and results.
+
+        options are the request's own names: writeTests, dccTest and confirm (device control), testObject, maxObjects, pics, ede …
+        """
+        return self._job("POST", f"devices/{instance}/compliance", options, timeout, on_message)
+
+    def test_sequence(self, instance: int, sequence: Any, variables: Optional[dict] = None, confirm: bool = False,
+                      timeout: float = 1800, on_message: Optional[Callable[[dict], None]] = None) -> dict:
+        """Run a sequence, a dict or YAML text. Returns the finished job, as compliance() does.
+
+        Write steps need device control and confirm=True; waitCov steps need the write level.
+        """
+        return self._job("POST", f"devices/{instance}/test-sequence",
+                         {"yaml" if isinstance(sequence, str) else "sequence": sequence, "variables": variables, "confirm": confirm},
+                         timeout, on_message)
+
+    def soak(self, instance: int, duration: str = "10m", interval: Optional[str] = None, points: Optional[list] = None,
+             cov: Optional[list] = None, min_success: Optional[float] = None, timeout: float = 25 * 3600,
+             on_message: Optional[Callable[[dict], None]] = None) -> dict:
+        """Read the device over and over, for at most 24h. Returns the finished job: result has passed, successRate,
+        p99Ms and more. cov (objects to subscribe to) needs the write level. cancel() ends it and keeps the numbers."""
+        return self._job("POST", f"devices/{instance}/soak",
+                         {"duration": duration, "interval": interval, "points": points, "cov": cov, "minSuccess": min_success},
+                         timeout, on_message)
+
+    def report(self, job_id: str, format: Optional[str] = None) -> bytes:
+        """A finished job's report. Tests: junit, html, pdf; soak also csv; inventory: csv, xlsx. Save it soon: the API
+        keeps its last 100 jobs."""
+        with self._open("GET", f"jobs/{_seg(job_id)}/report", query={"format": format}) as response:
+            return response.read()
+
+    def cancel(self, job_id: str) -> dict:
+        return self.request("DELETE", f"jobs/{_seg(job_id)}")
+
     def _job(self, method: str, path: str, body: dict, timeout: float, on_message: Optional[Callable[[dict], None]] = None) -> dict:
         # The request itself may wait for the person at the app to answer the confirm dialog.
         job = self.request(method, path, body, timeout=max(self.timeout, 300))

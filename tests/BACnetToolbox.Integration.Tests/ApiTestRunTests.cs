@@ -205,6 +205,22 @@ public sealed class ApiTestRunTests : IAsyncLifetime
         Assert.True(write.GetProperty("result").GetProperty("passed").GetBoolean(), write.GetRawText());
         Assert.Equal(21.5, (await ReadAsync("av:2")).GetDouble());
         Assert.Contains("which writes av:2 pv = ${sp} at priority 12 (with sp = 21.5)", File.ReadAllText(_auditPath), StringComparison.Ordinal);
+
+        // A null value relinquishes, from JSON and from YAML; a write step without a value is still an error.
+        foreach (var relinquish in new[]
+        {
+            """{"sequence":{"steps":[{"write":"av:2 pv","value":21.5,"priority":12},{"write":"av:2 pv","value":null,"priority":12}]},"confirm":true}""",
+            """{"yaml":"steps:\n  - { write: av:2 pv, value: 21.5, priority: 12 }\n  - { write: av:2 pv, value: null, priority: 12 }\n","confirm":true}""",
+        })
+        {
+            var job = await JobAsync(await SequenceAsync(relinquish));
+            Assert.True(job.GetProperty("result").GetProperty("passed").GetBoolean(), job.GetRawText());
+            Assert.NotEqual(21.5, (await ReadAsync("av:2")).GetDouble());
+        }
+
+        Assert.Contains("av:2 pv = null at priority 12", File.ReadAllText(_auditPath), StringComparison.Ordinal);
+        var missing = await JobAsync(await SequenceAsync("""{"sequence":{"steps":[{"write":"av:2 pv","priority":12}]},"confirm":true}"""));
+        Assert.False(missing.GetProperty("result").GetProperty("passed").GetBoolean());
     }
 
     [Fact]

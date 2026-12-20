@@ -1,11 +1,11 @@
 <#
 .SYNOPSIS
-  CI sample: start a simulated device and the integration API on loopback, run ci_check.py against them, stop both.
+  CI sample: start a simulated device and the integration API on loopback, run ci_check.py and site_check.py against them, stop both.
 
 .DESCRIPTION
   Nothing leaves this computer: the simulator, the API and the check all use 127.0.0.1. The simulator answers Who-Is
   directly (--iam-to-asker), so it is found where loopback broadcasts do not arrive.
-  Writes results.xml (JUnit) and api-audit.jsonl into -OutDir. Exit code 0 when every check passes.
+  Writes results.xml, the test reports (JUnit and HTML) and api-audit.jsonl into -OutDir. Exit code 0 when every check passes.
 
 .EXAMPLE
   ./examples/ci/run-check.ps1 -Bactb ./bactb.exe
@@ -24,7 +24,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$check = Join-Path $here "..\python\ci_check.py"
+$scripts = Join-Path $here "..\python"
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 $OutDir = (Resolve-Path $OutDir).Path
 
@@ -53,8 +53,12 @@ try {
         catch { if ((Get-Date) -gt $until) { throw "The API did not start: see serve.err.log" }; Start-Sleep -Milliseconds 300 }
     }
 
-    & $Python $check --device $Device --address "127.0.0.1:$SimPort" --junit (Join-Path $OutDir "results.xml")
+    # Both run, so one failure does not hide the other's results.
+    & $Python (Join-Path $scripts "ci_check.py") --device $Device --address "127.0.0.1:$SimPort" --junit (Join-Path $OutDir "results.xml")
     $code = $LASTEXITCODE
+    & $Python (Join-Path $scripts "site_check.py") --address "127.0.0.1:$SimPort" --out $OutDir --ede $Device `
+        --sequence $Device (Join-Path $scripts "read_only_test.yaml") --compliance $Device --soak $Device --duration 10s
+    if ($LASTEXITCODE -ne 0) { $code = 1 }
 }
 finally {
     foreach ($p in $api, $sim) { if (-not $p.HasExited) { Stop-Process -Id $p.Id } }

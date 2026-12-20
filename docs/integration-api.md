@@ -45,15 +45,16 @@ The API follows the same rules as the window and the CLI.
 
   | Level | Allows | Start with |
   |-------|--------|------------|
-  | read (default) | status, networks, connect over B/IP, discover, read, ReadRange, Who-Has, listening for Who-Am-I, decode, events | — |
-  | write | also WriteProperty, relinquish, COV subscriptions, CreateObject, and setting the clock of or sending a text message to one device | `--allow-writes`, or "Read and write" on the API tab |
-  | device control | also DeviceCommunicationControl, ReinitializeDevice, backup, restore, writing a file, DeleteObject, You-Are, and every broadcast (the time or a text message to every device); each request must carry `"confirm": true` (`?confirm=true` on a DELETE) | `--allow-device-control` |
+  | read (default) | status, networks, connect over B/IP, discover, read, ReadRange, Who-Has, listening for Who-Am-I, inventory, EDE export, soak tests, test sequences that only read, decode, events | — |
+  | write | also WriteProperty, relinquish, COV subscriptions (also in soak tests and sequences), the compliance check, CreateObject, and setting the clock of or sending a text message to one device | `--allow-writes`, or "Read and write" on the API tab |
+  | device control | also DeviceCommunicationControl, ReinitializeDevice, backup, restore, writing a file, tests that write or use DCC, DeleteObject, You-Are, and every broadcast (the time or a text message to every device); each request must carry `"confirm": true` (`?confirm=true` on a DELETE) | `--allow-device-control` |
 
 - **The person at the app decides.** In the app, every write or device-control request opens the usual confirm
   dialog, unless you tick "Allow changes without asking (until the app closes)". If you refuse, the client gets 403.
 - **Everything is on record.** Every change a client asks for is written to the log as `API (client): action`, and to
   an audit file of JSON lines: time, client, address, level, action and outcome (ok, refused, failed). That includes
-  the ones that were refused or failed. A backup, restore or file write gets a second line with how its job ended.
+  the ones that were refused or failed. A backup, restore, file write or test gets a second
+  line with how its job ended.
   Passwords and the token are never written.
 - **Nothing is picked for you.** A client must name the interface. "All interfaces" is refused when the PC has
   several networks, exactly as the window's Connect does.
@@ -91,7 +92,7 @@ The API follows the same rules as the window and the CLI.
 | 502 | The device refused |
 | 504 | No answer |
 
-**Long operations** (discover, backup, restore and others) answer 202 with a job.
+**Long operations** (discover, backup, restore, tests and others) answer 202 with a job.
 - Poll `GET /jobs/{id}` until `state` is `succeeded`, `failed` or `cancelled`, or watch `job` events.
 - `DELETE /jobs/{id}` cancels a job.
 
@@ -148,6 +149,12 @@ All paths are under `/api/v1`. The OpenAPI document has the full schemas.
 | `PUT /devices/{i}/files/{obj}` | Replace a file's contents, as a job: one of `"text"`, `"data"` (base64) or `"records"` (base64 each), with `"confirm": true` | device control |
 | `POST /devices/{i}/backup` | Back up, as a job: `{ "password", "confirm": true }`; the result is the backup | device control |
 | `POST /devices/{i}/restore` | Restore, as a job: `{ "backup" or "backupJob", "password", "otherDevice", "confirm": true }` | device control |
+| `POST /inventory` | Details of every device heard, as a job: `{ "low", "high", "previous" or "previousJob" }`; with an earlier inventory the result lists the `changes` | read |
+| `GET /devices/{i}/ede[?project=]` | The point list as an EDE file | read |
+| `POST /devices/{i}/compliance` | Compliance check, as a job: `{ "maxObjects", "wait", "pics", "ede" }` (the last two are the text of those files); with `"writeTests"` (and `"testObject"`) or `"dccTest"` (and `"password"`) it needs `"confirm": true` | write; device control with `writeTests` or `dccTest` |
+| `POST /devices/{i}/test-sequence` | Test sequence, as a job: `{ "sequence" or "yaml", "variables" }`, with `"confirm": true` when it has write steps | read; write with `waitCov` steps; device control with `write` steps |
+| `POST /devices/{i}/soak` | Soak test, as a job: `{ "duration": "10m", "interval": "1s", "points": ["av:1"], "cov": ["av:1"], "minSuccess": 0.99 }` | read; write with `cov` |
+| `GET /jobs/{id}/report[?format=]` | A finished job's report. Tests: `junit` (default), `html`, `pdf`; soak also `csv`; inventory: `csv` (default), `xlsx` | read |
 | `POST /decode` | Decode a frame: `{ "hex": "810a…" }` | read |
 | `GET /jobs`, `GET /jobs/{id}`, `DELETE /jobs/{id}` | Jobs | read |
 | `GET /events` | Server-Sent Events | read |
@@ -289,6 +296,43 @@ Invoke-RestMethod "$b/devices/1234/restore" -Method Post -Headers $h -ContentTyp
 - **One at a time.** Only one backup, one restore and one file write run at once; another gets 409.
 - **Passwords** are the device's ReinitializeDevice password, used for that one job.
 
+### Inventory, point lists and tests
+
+The same as `bactb inventory`, `bactb ede export`, `bactb compliance`, `bactb test` and `bactb soak`, for scripts, CI
+and assistants. Comparing two inventories is only in the API so far.
+
+```powershell
+$json = @{ Method = "Post"; Headers = $h; ContentType = "application/json" }
+$night = Invoke-RestMethod "$b/inventory" @json -Body '{}'
+# later, when that job has succeeded: what changed since then?
+Invoke-RestMethod "$b/inventory" @json -Body "{`"previousJob`":`"$($night.id)`"}"
+
+$test = Invoke-RestMethod "$b/devices/1234/test-sequence" @json -Body '{"sequence":{"name":"Zone","steps":[
+  {"read":"ai:1 present-value","expect":{"min":10,"max":35},"within":"2s"}]}}'
+Invoke-RestMethod "$b/jobs/$($test.id)" -Headers $h     # until state is succeeded; result.passed is the verdict
+Invoke-WebRequest "$b/jobs/$($test.id)/report?format=junit" -Headers $h -OutFile results.xml
+```
+
+- **A job that succeeded is not a test that passed.** `state` says whether the run finished; `passed` in its
+  `result` says how the device did.
+- **Inventory** covers the devices heard on this connection, so discover first. Save the result to compare with it
+  later: send it back as `previous`. `previousJob` takes the id of an earlier job instead, while the API still has it.
+- **Changes** are `added`, `missing` (not heard), `no-answer` (heard, but its details could not be read) and `changed`,
+  with the `field`, `before` and `after`. A field that could not be read is not reported as a change. `low` and `high`
+  limit both inventories.
+- **The compliance check** changes nothing by itself. It needs the write level because it probes the write services
+  with an object that does not exist. `writeTests` commands one value object, never an output unless you name it as
+  `testObject`, and relinquishes it. `dccTest` silences the device for a moment.
+- **Sequences** are the files `bactb test` runs, as JSON (`sequence`) or as YAML text (`yaml`). `variables` replace the
+  sequence's own. A write step with the value `null` relinquishes: end a sequence that commands something with one. The app's dialog and the audit file list what a sequence writes. YAML aliases are not accepted.
+- **Soak tests** run for at most 24 hours with at least 0.5 s between rounds, on up to 50 points and 20 COV objects.
+  Without `points` they read up to 10 present values. `DELETE /jobs/{id}` ends one early; the job then succeeds with
+  its numbers so far and `"stoppedEarly": true`.
+- **Other clients** can use the device during a soak test, since each read takes its turn. A compliance check or a
+  sequence keeps the device to itself until it ends (on MS/TP, the whole connection).
+- **One at a time.** Only one job of each kind runs at once; another gets 409.
+- **Save reports** soon: the API keeps its last 100 jobs in memory until it stops.
+
 ## Events
 
 `GET /events` is a Server-Sent Events stream. Each event looks like this:
@@ -313,9 +357,10 @@ Assistants get the same operations as tools, with JSON schemas and hints:
 
 | Kind | Tools |
 |------|-------|
-| Read-only | `get_status`, `list_networks`, `discover`, `list_devices`, `get_device`, `list_objects`, `read_properties`, `read_property`, `read_range`, `who_has`, `listen_who_am_i`, `list_audit_logs`, `query_audit_log`, `listen_audit_notifications`, `get_events`, `get_alarm_summary`, `list_enrollments`, `get_enrollment`, `list_recipients`, `get_schedule`, `get_calendar`, `get_trend_log`, `list_files`, `read_file`, `decode_frame`, `get_job`, `list_subscriptions` |
+| Read-only | `get_status`, `list_networks`, `discover`, `list_devices`, `get_device`, `list_objects`, `read_properties`, `read_property`, `read_range`, `who_has`, `listen_who_am_i`, `list_audit_logs`, `query_audit_log`, `listen_audit_notifications`, `get_events`, `get_alarm_summary`, `list_enrollments`, `get_enrollment`, `list_recipients`, `get_schedule`, `get_calendar`, `get_trend_log`, `list_files`, `read_file`, `take_inventory`, `export_ede`, `run_soak_test` (write level with `cov`), `decode_frame`, `get_job`, `list_subscriptions` |
 | Connection and jobs | `connect`, `disconnect`, `cancel_job` |
-| Write level | `write_property`, `relinquish`, `subscribe_cov`, `unsubscribe_cov`, `time_sync`, `create_object`, `send_text_message`, `acknowledge_alarm`, `add_recipient`, `remove_recipient`, `set_weekly_schedule`, `set_schedule_exceptions`, `set_calendar_dates` |
+| Write level | `write_property`, `relinquish`, `subscribe_cov`, `unsubscribe_cov`, `time_sync`, `create_object`, `send_text_message`, `acknowledge_alarm`, `add_recipient`, `remove_recipient`, `set_weekly_schedule`, `set_schedule_exceptions`, `set_calendar_dates`, `run_compliance_check` |
+| By what it does | `run_test_sequence`: read, write or device control, depending on its steps |
 | Device control | `device_communication_control`, `reinitialize_device`, `delete_object`, `you_are`, `time_sync_all`, `send_text_message_all`, `backup_device`, `write_file`, `restore_device` |
 
 - **Same rules as any client.** Each tool runs the matching endpoint, so levels, `confirm`, the app's dialog and the
@@ -352,12 +397,14 @@ these scripts:
 | `trend_to_csv.py` | Saves a trend log's records to a CSV file | read |
 | `add_holiday.py` | Adds a date to a calendar, keeping its other dates, and shows the list before and after | write |
 | `backup_and_restore.py` | Saves a device's backup to a file, or restores one after showing it and asking | device control |
+| `site_check.py` | Compares the site with its saved inventory, and runs compliance, sequence and soak tests with reports; made for a nightly run | read (write for compliance, device control for sequences that write) |
 | `ci_check.py` | Device checks for CI, with JUnit XML | read (write for the command check) |
 
 They read `BACTB_API_URL` (default `http://127.0.0.1:47880/api/v1/`) and `BACTB_API_TOKEN`.
 
-[`examples/ci`](../examples/ci) runs `ci_check.py` against a simulated device and `bactb serve`, all on loopback.
-It writes `results.xml` and the API's audit file.
+[`examples/ci`](../examples/ci) runs `ci_check.py`, then `site_check.py` with a test sequence, the compliance check and
+a short soak test, against a simulated device and `bactb serve`, all on loopback. It writes `results.xml`, a JUnit and
+an HTML report for each test, and the API's audit file.
 
 | File | For |
 |------|-----|

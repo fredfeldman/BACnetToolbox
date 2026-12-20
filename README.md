@@ -126,15 +126,16 @@ failed), clock changes, and audit notifications other devices send it, and answe
 
 An HTTP + JSON API for scripts, CI, other software and AI assistants (MCP): connect over B/IP, discover (as a job), read devices,
 objects and properties, read lists by range, find objects (Who-Has), hear new devices (Who-Am-I), read alarms and
-event enrollments, read schedules, calendars and trend logs (JSON or CSV), list and read files, decode frames, and follow events (Server-Sent Events), including event notifications sent to this
+event enrollments, read schedules, calendars and trend logs (JSON or CSV), list and read files, inventory
+the site and compare it with an earlier inventory, export EDE point lists, run soak tests and read-only test sequences, decode frames, and follow events (Server-Sent Events), including event notifications sent to this
 computer. It is read only unless whoever
 starts it allows more:
 
 - **Write** (`--allow-writes`, or "Clients may" on the API tab): write properties, relinquish priorities, COV
-  subscriptions, create objects, set the clock of or send a text message to one device, acknowledge alarms, change
+  subscriptions, the compliance check, create objects, set the clock of or send a text message to one device, acknowledge alarms, change
   schedules and calendars, and add or remove this PC in a Notification Class's Recipient_List (entries it adds go again when it disconnects or stops).
 - **Device control** (`--allow-device-control`): also DeviceCommunicationControl and ReinitializeDevice (cold or warm
-  start, activate changes), back up and restore a device, write files, delete objects, give a new device its instance (You-Are), and broadcast the time or a text
+  start, activate changes), back up and restore a device, write files, tests that write (compliance write and DCC tests, sequences with write steps), delete objects, give a new device its instance (You-Are), and broadcast the time or a text
   message to every device. Each request must carry `"confirm": true`, and disabling communication needs minutes,
   so the device comes back by itself.
 - In the app, each change is shown for you to allow or refuse, unless you tick "Allow changes without asking".
@@ -196,7 +197,7 @@ app's confirm dialog and the audit file. Device-control tools need `confirm: tru
 
 The full guide (safety rules, values and errors, every endpoint, events, MCP, troubleshooting) is
 [docs/integration-api.md](docs/integration-api.md). [examples/python](examples/python) has a standard-library client
-and scripts (discover and read, write and relinquish, watch COV, follow and acknowledge alarms, save a trend log as CSV, add a holiday to a calendar, back up and restore a device, a CI check with JUnit output), and
+and scripts (discover and read, write and relinquish, watch COV, follow and acknowledge alarms, save a trend log as CSV, add a holiday to a calendar, back up and restore a device, a nightly site check with inventory changes and test reports, a CI check with JUnit output), and
 [examples/ci](examples/ci) runs that check against `bactb sim --iam-to-asker` and `bactb serve` on loopback, with a
 GitHub Actions workflow to copy.
 

@@ -1,0 +1,16 @@
+# A test sequence that only reads: run it with site_check.py --sequence DEVICE read_only_test.yaml,
+# or with bactb test DEVICE read_only_test.yaml.
+name: Zone reads
+variables:
+  zone: ai:1
+steps:
+  - name: The zone sensor has a value
+    read: ${zone} present-value
+    expect: { min: -50, max: 150 }
+    within: 2s
+  - name: The sensor is in service
+    read: ${zone} out-of-service
+    expect: { value: false }
+  - name: An object that does not exist gives the right error
+    read: av:4194302 present-value
+    expect: { error: unknown-object }

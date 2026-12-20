@@ -262,7 +262,7 @@ internal static class TestEndpoints
         }
 
         const int Shown = 20;
-        var list = writes.Take(Shown).Select(s => $"{s["write"]} = {s["value"]?.ToString() ?? "?"}{(s["priority"] is { } p ? $" at priority {p}" : "")}");
+        var list = writes.Take(Shown).Select(s => $"{s["write"]} = {SequenceRunner.WriteValue(s) ?? "?"}{(s["priority"] is { } p ? $" at priority {p}" : "")}");
         var variables = sequence["variables"] is JsonObject { Count: > 0 } v && writes.Any(s => s.ToJsonString().Contains("${", StringComparison.Ordinal))
             ? $" (with {string.Join(", ", v.Select(kv => $"{kv.Key} = {kv.Value}"))})" : "";
         return $", which writes {string.Join("; ", list)}{(writes.Count > Shown ? $"; and {writes.Count - Shown} more" : "")}{variables}";

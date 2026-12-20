@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# CI sample: start a simulated device and the integration API on loopback, run ci_check.py against them, stop both.
-# Nothing leaves this computer. Writes results.xml (JUnit) and api-audit.jsonl into $OUT_DIR. Exit 0 when all pass.
+# CI sample: start a simulated device and the integration API on loopback, run ci_check.py and site_check.py against them, stop both.
+# Nothing leaves this computer. Writes results.xml, the test reports (JUnit and HTML) and api-audit.jsonl into $OUT_DIR. Exit 0 when all pass.
 #
 #   BACTB="dotnet src/BACnetToolbox.Cli/bin/Release/net10.0/bactb.dll" examples/ci/run-check.sh
 set -euo pipefail
@@ -34,4 +34,9 @@ for _ in $(seq 1 100); do
   sleep 0.3
 done
 
-"$PYTHON" "$HERE/../python/ci_check.py" --device "$DEVICE" --address "127.0.0.1:$SIM_PORT" --junit "$OUT_DIR/results.xml"
+# Both run, so one failure does not hide the other's results.
+CODE=0
+"$PYTHON" "$HERE/../python/ci_check.py" --device "$DEVICE" --address "127.0.0.1:$SIM_PORT" --junit "$OUT_DIR/results.xml" || CODE=1
+"$PYTHON" "$HERE/../python/site_check.py" --address "127.0.0.1:$SIM_PORT" --out "$OUT_DIR" --ede "$DEVICE" \
+  --sequence "$DEVICE" "$HERE/../python/read_only_test.yaml" --compliance "$DEVICE" --soak "$DEVICE" --duration 10s || CODE=1
+exit $CODE

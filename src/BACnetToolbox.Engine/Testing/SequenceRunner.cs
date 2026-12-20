@@ -147,7 +147,7 @@ public sealed partial class SequenceRunner(BacnetClient client, BacnetAddress at
 
     private string Title(JsonObject step) =>
         Str(step["read"]) is { } r ? $"read {Sub(r)}"
-        : Str(step["write"]) is { } w ? $"write {Sub(w)} = {Text(step["value"])}"
+        : Str(step["write"]) is { } w ? $"write {Sub(w)} = {WriteValue(step)}"
         : Str(step["waitCov"]) is { } c ? $"wait for COV from {Sub(c)}"
         : step.ContainsKey("wait") ? $"wait {Text(step["wait"])}"
         : "step";
@@ -247,7 +247,7 @@ public sealed partial class SequenceRunner(BacnetClient client, BacnetAddress at
     private async Task<CheckResult> WriteAsync(JsonObject step, string text, CancellationToken ct)
     {
         var (obj, prop, index) = Target(text);
-        var raw = Sub(Text(step["value"]) ?? throw new FormatException("'write' needs 'value'."));
+        var raw = Sub(WriteValue(step) ?? throw new FormatException("'write' needs 'value'."));
         var value = BacnetParse.ParseValue(raw, Str(step["type"]), obj, prop);
         byte? priority = step["priority"] is { } p ? byte.Parse(Sub(Text(p)!), CultureInfo.InvariantCulture) : null;
         var watch = Stopwatch.StartNew();
@@ -503,6 +503,9 @@ public sealed partial class SequenceRunner(BacnetClient client, BacnetAddress at
         _vars.TryGetValue(m.Groups[1].Value, out var v) ? v : throw new KeyNotFoundException($"variable '{m.Groups[1].Value}' is not set"));
 
     private static string? Str(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
+    /// <summary>A write step's value as text: "null" (relinquish) when it is null, null when there is none.</summary>
+    public static string? WriteValue(JsonObject step) => Text(step["value"]) ?? (step.ContainsKey("value") ? "null" : null);
 
     /// <summary>Any scalar as invariant text.</summary>
     private static string? Text(JsonNode? n) => n switch

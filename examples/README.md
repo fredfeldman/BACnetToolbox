@@ -1,7 +1,8 @@
 # Examples
 
 - [`python/`](python): a small client for the integration API (`bactb_api.py`, standard library only) and scripts to
-  discover and read, write and relinquish, watch COV, follow alarms, work with trends, calendars and backups, and check a device in CI.
+  discover and read, write and relinquish, watch COV, follow alarms, work with trends, calendars and backups, compare a
+  site with its saved inventory, run compliance, sequence and soak tests, and check a device in CI.
 - [`ci/`](ci): run a device check against a simulated device and `bactb serve` on loopback (PowerShell, bash, and a
   GitHub Actions workflow to copy into `.github/workflows/`).
 
