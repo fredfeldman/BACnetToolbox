@@ -17,7 +17,7 @@ public sealed class IpAnalyzerTests
     private static readonly ObjectIdentifier Ai1 = new(ObjectType.AnalogInput, 1);
 
     /// <summary>A capture being built: frames with times.</summary>
-    private sealed class Capture
+    internal sealed class Capture
     {
         public List<(DateTime Time, byte[] Frame)> Frames { get; } = [];
 
@@ -93,19 +93,19 @@ public sealed class IpAnalyzerTests
 
     private static byte[] NetworkMessage(NetworkMessageType type, byte[] data) => new Npdu { IsNetworkMessage = true, MessageType = type, Payload = data }.Encode();
 
-    private static byte[] Unicast(byte[] npdu) => BvlcMessage.Unicast(npdu).Encode();
+    internal static byte[] Unicast(byte[] npdu) => BvlcMessage.Unicast(npdu).Encode();
 
-    private static byte[] Broadcast(byte[] npdu) => BvlcMessage.Broadcast(npdu).Encode();
+    internal static byte[] Broadcast(byte[] npdu) => BvlcMessage.Broadcast(npdu).Encode();
 
     private static byte[] Forwarded(string origin, byte[] npdu) => BvlcMessage.Forwarded(BipAddress.Parse(origin), npdu).Encode();
 
-    private static byte[] IAm(uint instance) => Npdu(new UnconfirmedRequestPdu(UnconfirmedService.IAm) { ServiceData = ServiceCodec.Encode(new IAm(new ObjectIdentifier(ObjectType.Device, instance), 1476, Segmentation.SegmentedBoth, 260)) });
+    internal static byte[] IAm(uint instance) => Npdu(new UnconfirmedRequestPdu(UnconfirmedService.IAm) { ServiceData = ServiceCodec.Encode(new IAm(new ObjectIdentifier(ObjectType.Device, instance), 1476, Segmentation.SegmentedBoth, 260)) });
 
     private static byte[] WhoIs() => Npdu(new UnconfirmedRequestPdu(UnconfirmedService.WhoIs) { ServiceData = ServiceCodec.Encode(new WhoIs()) }, destination: new NetworkAddress(0xFFFF, []));
 
-    private static byte[] ReadPv(byte invoke) => Npdu(ConfirmedRequestPdu.Create(invoke, ConfirmedService.ReadProperty, ServiceCodec.Encode(new ReadPropertyRequest(Ai1, PropertyIdentifier.PresentValue))));
+    internal static byte[] ReadPv(byte invoke) => Npdu(ConfirmedRequestPdu.Create(invoke, ConfirmedService.ReadProperty, ServiceCodec.Encode(new ReadPropertyRequest(Ai1, PropertyIdentifier.PresentValue))));
 
-    private static byte[] PvAck(byte invoke, int padding = 0) => Npdu(new ComplexAckPdu(false, false, invoke, null, null, ConfirmedService.ReadProperty)
+    internal static byte[] PvAck(byte invoke, int padding = 0) => Npdu(new ComplexAckPdu(false, false, invoke, null, null, ConfirmedService.ReadProperty)
     {
         ServiceData = ServiceCodec.Encode(new ReadPropertyAck(Ai1, PropertyIdentifier.PresentValue, null, [padding == 0 ? BacnetValue.Real(21.5f) : BacnetValue.String(new string('x', padding))])),
     });

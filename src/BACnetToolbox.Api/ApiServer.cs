@@ -65,6 +65,9 @@ public sealed class ApiServer : IAsyncDisposable
     /// <summary>Simulated devices started by clients; they stop with the API.</summary>
     public ApiSimulators Simulators { get; }
 
+    /// <summary>The captures analyzed for clients; in memory only.</summary>
+    public ApiAnalyzers Analyzers { get; } = new();
+
     /// <summary>The clients seen so far.</summary>
     public ApiClients Clients { get; } = new();
 
@@ -154,6 +157,7 @@ public sealed class ApiServer : IAsyncDisposable
         TestEndpoints.Map(app, server);
         SiteEndpoints.Map(app, server);
         SimulatorEndpoints.Map(app, server);
+        AnalyzerEndpoints.Map(app, server);
         McpServer.Map(app, server);
         server.Hook();
         try

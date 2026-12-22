@@ -404,6 +404,38 @@ internal static class McpTools
             Schema($$"""{"id":{"type":"string","description":"Site id from start_site or list_sites, e.g. site-1"},"confirm":{"type":"boolean","description":"true when the person agreed; needed only on an interface other than loopback"} }""", "id"),
             a => new(HttpMethods.Delete, $"{B}/sites/{a.Segment("id")}", QueryString.Create("confirm", a.Bool("confirm") == true ? "true" : "false"))),
 
+        new("analyze_capture", "Analyze a capture file",
+            "Analyzes a BACnet/IP or MS/TP capture sent as base64, as a job: health findings or hints, statistics, devices or trunk nodes, timing. Nothing is sent to any network and no connection is needed. Follow it with get_job, then get_analyzer. For a large file, a script can POST it to /analyzers and you read it with get_analyzer.",
+            ApiLevel.Read, false, false, false, false,
+            Schema("""{"kind":{"type":"string","enum":["ip","mstp"],"description":"ip: BACnet/IP; mstp: an MS/TP trunk"},"file":{"type":"string","description":"The pcapng or pcap file (mstp: also a .bactbraw log) as base64"},"name":{"type":"string","description":"A name for the capture, shown in its report"},"baud":{"type":"integer","description":"mstp: the trunk's baud rate, for timing; default 38400, or the raw log's"} }""", "kind", "file"),
+            a => new(HttpMethods.Post, $"{B}/analyzers", QueryString.Empty,
+                Body(new JsonObject { ["kind"] = a.String("kind"), ["file"] = a.String("file"), ["name"] = a.OptionalString("name"), ["baud"] = a.Int("baud") }))),
+
+        new("list_analyzers", "List analyses",
+            "The captures analyzed by this API (the last 8), without their results.",
+            ApiLevel.Read, true, false, true, false,
+            Schema("{}"),
+            a => new(HttpMethods.Get, $"{B}/analyzers", QueryString.Empty)),
+
+        new("get_analyzer", "An analysis",
+            "One capture's results. IP: findings (duplicate instances, storms, routing loops, timeouts …), services, broadcasters and per-device statistics. MS/TP: hints, token ring, errors, timing, nodes and events. notes say what was assumed or left out.",
+            ApiLevel.Read, true, false, true, false,
+            Schema("""{"id":{"type":"string","description":"Analyzer id from analyze_capture or list_analyzers, e.g. analyzer-1"}}""", "id"),
+            a => new(HttpMethods.Get, $"{B}/analyzers/{a.Segment("id")}", QueryString.Empty)),
+
+        new("get_analyzer_transactions", "Requests in a capture",
+            "Confirmed requests in an analyzed capture with their outcome, latency and retries, a page at a time.",
+            ApiLevel.Read, true, false, true, false,
+            Schema("""{"id":{"type":"string","description":"Analyzer id from analyze_capture or list_analyzers, e.g. analyzer-1"},"problems":{"type":"boolean","description":"Only those that failed, timed out or were retried"},"server":{"type":"string","description":"Only requests to this address: as in the devices list, or an MS/TP MAC"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":10000,"description":"Default 100"} }""", "id"),
+            a => new(HttpMethods.Get, $"{B}/analyzers/{a.Segment("id")}/transactions", Query(("problems", a.Bool("problems") == true ? "true" : null), ("server", a.OptionalString("server")),
+                ("offset", a.Int("offset")?.ToString(CultureInfo.InvariantCulture)), ("limit", (a.Int("limit") ?? 100).ToString(CultureInfo.InvariantCulture))))),
+
+        new("remove_analyzer", "Remove an analysis",
+            "Stops an analysis if it is still running and forgets its results.",
+            ApiLevel.Read, false, false, true, false,
+            Schema("""{"id":{"type":"string","description":"Analyzer id from analyze_capture or list_analyzers, e.g. analyzer-1"}}""", "id"),
+            a => new(HttpMethods.Delete, $"{B}/analyzers/{a.Segment("id")}", QueryString.Empty)),
+
         new("take_inventory", "Inventory the site",
             "Reads name, vendor, model, firmware, versions, location and object count of every device heard, as a job (follow it with get_job). Run discover first. With previous_job (or previous, the JSON of an earlier inventory) the result's changes list devices added, missing or no longer answering, and fields that differ.",
             ApiLevel.Read, true, false, true, true,

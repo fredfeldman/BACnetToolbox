@@ -145,6 +145,12 @@ public sealed class MstpNodeStats(byte mac)
 /// <summary>Something worth showing on a timeline.</summary>
 public sealed record MstpEvent(long Timestamp, string Kind, string Text, byte? Node = null);
 
+/// <summary>
+/// A Data-Expecting-Reply frame and what came back: ok, error …, reject …, abort …, postponed (the answer comes later,
+/// when the node holds the token) or unanswered. <paramref name="Timestamp"/> is the start of the request.
+/// </summary>
+public sealed record MstpTransaction(long Timestamp, byte Client, byte Server, string Service, string Outcome, double? LatencyMs, bool Retry);
+
 /// <summary>A snapshot of what the analyzer has found.</summary>
 public sealed record MstpBusReport
 {
@@ -244,7 +250,7 @@ public sealed class MstpBusAnalyzer
     private MstpCapturedFrame? _pendingToken;
     private bool _holderUsedToken;
     private (MstpCapturedFrame Frame, int Replies)? _pendingPoll;
-    private (MstpCapturedFrame Frame, string Service)? _pendingRequest;
+    private (MstpCapturedFrame Frame, string Service, bool Retry)? _pendingRequest;
     private MstpCapturedFrame? _lastRequest;
 
     public MstpBusAnalyzer(int baudRate, TimestampSource source)
@@ -255,6 +261,9 @@ public sealed class MstpBusAnalyzer
     }
 
     public event Action<MstpEvent>? EventRaised;
+
+    /// <summary>A request got its reply, or another node spoke instead.</summary>
+    public event Action<MstpTransaction>? TransactionClosed;
 
     private static double Ms(long ticks) => CaptureClock.Milliseconds(ticks);
 
@@ -556,14 +565,16 @@ public sealed class MstpBusAnalyzer
 
     private void OnRequest(MstpCapturedFrame cf, MstpFrame f, MstpNodeStats src)
     {
+        var retry = false;
         if (_lastRequest is { } last && last.Frame!.Source == f.Source && last.Frame.Destination == f.Destination
             && last.Frame.Data.Span.SequenceEqual(f.Data.Span) && Ms(cf.Start - last.End) < 2000 && _pendingRequest is null)
         {
             src.Retries++;
+            retry = true;
         }
 
         _lastRequest = cf;
-        _pendingRequest = (cf, ServiceName(f.Data));
+        _pendingRequest = (cf, ServiceName(f.Data), retry);
     }
 
     private void ClosePendingRequest(MstpCapturedFrame cf, MstpFrame f)
@@ -574,7 +585,8 @@ public sealed class MstpBusAnalyzer
         }
 
         var request = pending.Frame.Frame!;
-        if (f.Source == request.Destination && (f.Destination == request.Source || f.FrameType == MstpFrameType.ReplyPostponed))
+        var answered = f.Source == request.Destination && (f.Destination == request.Source || f.FrameType == MstpFrameType.ReplyPostponed);
+        if (answered)
         {
             var replier = Node(f.Source);
             var latency = Ms(cf.Start - pending.Frame.End);
@@ -610,6 +622,12 @@ public sealed class MstpBusAnalyzer
             Node(request.Destination).RequestsUnanswered++;
         }
 
+        if (TransactionClosed is { } closed)
+        {
+            var outcome = !answered ? "unanswered" : f.FrameType == MstpFrameType.ReplyPostponed ? "postponed" : Outcome(f.Data);
+            closed(new MstpTransaction(pending.Frame.Start, request.Source, request.Destination, pending.Service, outcome, answered ? Ms(cf.Start - pending.Frame.End) : null, pending.Retry));
+        }
+
         _pendingRequest = null;
     }
 
@@ -629,6 +647,25 @@ public sealed class MstpBusAnalyzer
 
         var a = Apdu.Decode(n.Value.Payload);
         return a.Success ? ServiceRegistry.Describe(a.Value!) : "?";
+    }
+
+    /// <summary>"ok", "error object:unknown-object", "reject …" or "abort …" from a reply's NPDU.</summary>
+    private static string Outcome(ReadOnlyMemory<byte> npdu)
+    {
+        var n = Npdu.Decode(npdu);
+        if (!n.Success || n.Value!.IsNetworkMessage)
+        {
+            return n.Success ? "ok" : "?";
+        }
+
+        var a = Apdu.Decode(n.Value.Payload);
+        return !a.Success ? "?" : a.Value switch
+        {
+            ErrorPdu e => "error " + (ServiceCodec.Decode<BacnetError>(e.ServiceData).Value is { } be ? $"{BacnetNames.Of(be.Class)}:{BacnetNames.Of(be.Code)}" : "?"),
+            RejectPdu r => "reject " + BacnetNames.Of(r.Reason),
+            AbortPdu b => "abort " + BacnetNames.Of(b.Reason),
+            _ => "ok",
+        };
     }
 
     /// <summary>The token order, following each master's last successor from the lowest master.</summary>

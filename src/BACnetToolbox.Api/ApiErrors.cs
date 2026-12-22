@@ -28,6 +28,7 @@ public static class ApiErrors
             b.BasicError is { } e ? new BacnetErrorView(BacnetNames.Of(e.Class), BacnetNames.Of(e.Code)) : null),
         TimeoutException => new(StatusCodes.Status504GatewayTimeout, "No answer: " + ex.Message),
         KeyNotFoundException => new(StatusCodes.Status404NotFound, ex.Message),
+        BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge } => new(StatusCodes.Status413PayloadTooLarge, "The request is too large: " + ex.Message),
         JsonException or BadHttpRequestException => new(StatusCodes.Status400BadRequest, "The request body is not valid JSON for this request: " + ex.Message),
         FormatException or ArgumentException or OverflowException => new(StatusCodes.Status400BadRequest, ex.Message),
         InvalidOperationException => new(StatusCodes.Status409Conflict, ex.Message),

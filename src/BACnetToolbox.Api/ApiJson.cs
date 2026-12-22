@@ -412,3 +412,45 @@ public sealed record SiteView(string Id, string Name, string Interface, string L
 public sealed record SiteRouterView(string Address, long Forwarded);
 
 public sealed record SiteDeviceView(uint Instance, string Name, long Requests);
+
+/// <summary>POST /analyzers: kind ip or mstp, the capture itself as base64, a name for it, and the trunk's baud rate (mstp).</summary>
+public sealed record AnalyzerRequest(string? Kind = null, byte[]? File = null, string? Name = null, int? Baud = null);
+
+/// <summary>An analysis. ip or mstp (by its kind) has the results; the list leaves them out.</summary>
+public sealed record AnalyzerView(string Id, string Kind, string Source, string State, string StartedBy, DateTime StartedUtc, string? Error,
+    IReadOnlyList<string> Notes, int Transactions, IpAnalysisView? Ip, MstpAnalysisView? Mstp);
+
+/// <summary>A health check that found something: severity info, warning or problem.</summary>
+public sealed record AnalyzerFindingView(string Severity, string Kind, string Text, string? Who, DateTime? FirstUtc, long Count);
+
+/// <summary>A BACnet/IP capture: the busiest devices and broadcasters (deviceCount is all of them).</summary>
+public sealed record IpAnalysisView(long Packets, long Bacnet, long Malformed, DateTime? FirstUtc, DateTime? LastUtc, double Seconds,
+    IReadOnlyList<AnalyzerFindingView> Findings, IReadOnlyDictionary<string, long> Services, IReadOnlyList<IpBroadcasterView> Broadcasters,
+    int DeviceCount, IReadOnlyList<IpDeviceView> Devices);
+
+public sealed record IpBroadcasterView(string Source, long Count, double PerMinute);
+
+public sealed record IpDeviceView(string Address, uint? Instance, long RequestsReceived, long RequestsSent, long Replies, long Timeouts, long Retries,
+    long Rejects, long Aborts, IReadOnlyDictionary<string, long> Errors, long CovNotifications, long Broadcasts, TimingView? LatencyMs);
+
+/// <summary>A timing in milliseconds.</summary>
+public sealed record TimingView(int Count, double Min, double Median, double Mean, double P95, double Max);
+
+/// <summary>An MS/TP trunk. Without fineTiming, times under about 20 ms are approximate. eventCount is all events, events the first of them.</summary>
+public sealed record MstpAnalysisView(int Baud, bool FineTiming, double Seconds, int ValidFrames, IReadOnlyDictionary<string, int> FramesByType,
+    int HeaderCrcErrors, int DataCrcErrors, int TruncatedFrames, int TooLongFrames, int LineErrors, long Octets, long NoiseOctets,
+    double Utilisation, double PollOverhead, IReadOnlyList<int> Ring, int RingChanges, int LostTokens, TimingView? TokenLoopMs,
+    int? HighestMaster, int? HighestPolled, int? SuggestedMaxMaster, IReadOnlyList<string> Hints, IReadOnlyList<MstpNodeView> Nodes,
+    int EventCount, IReadOnlyList<MstpEventView> Events);
+
+public sealed record MstpNodeView(int Mac, string Role, int FramesSent, int TokensSent, int TokensReceived, int MissedTokens, int DropOuts,
+    int TimesPolled, int PollReplies, int RequestsSent, int RepliesSent, int RepliesPostponed, int RequestsUnanswered, int LateReplies, int Retries, int Broadcasts,
+    int DataCrcErrors, int ErrorsOnItsTurn, TimingView? UsageDelayMs, TimingView? TokenHoldMs, TimingView? TokenLoopMs, TimingView? ReplyLatencyMs);
+
+public sealed record MstpEventView(DateTime TimeUtc, string Kind, string Text, int? Node);
+
+/// <summary>GET /analyzers/{id}/transactions: total matching, and one page of them.</summary>
+public sealed record AnalyzerTransactionsView(int Total, int Offset, IReadOnlyList<AnalyzerTransactionView> Items);
+
+/// <summary>A confirmed request: outcome ok, error …, reject …, abort …; on IP timeout, on MS/TP postponed or unanswered.</summary>
+public sealed record AnalyzerTransactionView(DateTime TimeUtc, string Client, string Server, int? InvokeId, string Service, string Outcome, double? LatencyMs, int? Segments, int Retries);

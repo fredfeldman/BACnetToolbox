@@ -121,11 +121,20 @@ internal static class TestEndpoints
                     DeviceInventory.WriteXlsx(output, inventory.Devices);
                     type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
                     break;
+                case (AnalyzerView analysis, null or "html"):
+                    Write(w => ReportHtml.Write(server.Analyzers.Get(analysis.Id).Document(), w));
+                    type = "text/html; charset=utf-8";
+                    break;
+                case (AnalyzerView analysis, "pdf"):
+                    ReportPdf.Write(server.Analyzers.Get(analysis.Id).Document(), output);
+                    type = "application/pdf";
+                    break;
                 default:
                     throw job.State == "running" ? new ApiException(StatusCodes.Status409Conflict, $"{id} is still running.") : new ArgumentException(job.Result switch
                     {
                         TestReport => "format is junit (default), html or pdf.",
                         SoakView => "format is junit (default), csv, html or pdf.",
+                        AnalyzerView => "format is html (default) or pdf.",
                         InventoryView => "format is csv (default) or xlsx.",
                         _ => $"{id} has no report ({job.Kind}, {job.State}).",
                     });

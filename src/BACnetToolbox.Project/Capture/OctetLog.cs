@@ -50,12 +50,17 @@ public sealed class OctetLogWriter : IAsyncDisposable
 /// <summary>Replays a <c>.bactbraw</c> log as an octet source, as fast as possible or in real time.</summary>
 public sealed class OctetLogSource : IOctetSource
 {
-    private readonly string _path;
+    /// <summary>Largest chunk accepted; anything bigger is treated as corruption.</summary>
+    private const int MaxChunk = 16 * 1024 * 1024;
+
+    private readonly string _name;
+    private readonly Func<Stream> _open;
     private readonly bool _realTime;
 
-    private OctetLogSource(string path, int baud, TimestampSource source, DateTime startUtc, bool realTime)
+    private OctetLogSource(string name, Func<Stream> open, int baud, TimestampSource source, DateTime startUtc, bool realTime)
     {
-        _path = path;
+        _name = name;
+        _open = open;
         BaudRate = baud;
         TimestampSource = source;
         StartUtc = startUtc;
@@ -63,27 +68,37 @@ public sealed class OctetLogSource : IOctetSource
         Clock = new CaptureClock(startUtc, 0);
     }
 
-    public static OctetLogSource Open(string path, bool realTime = false)
+    public static OctetLogSource Open(string path, bool realTime = false) => Open(Path.GetFileName(path), () => File.OpenRead(path), realTime);
+
+    /// <summary>A log held in memory (one sent to the API).</summary>
+    public static OctetLogSource Open(byte[] log, string name) => Open(name, () => new MemoryStream(log, writable: false), false);
+
+    private static OctetLogSource Open(string name, Func<Stream> open, bool realTime)
     {
-        using var stream = File.OpenRead(path);
+        using var stream = open();
         var header = new byte[23];
         stream.ReadExactly(header);
         if (!header.AsSpan(0, 8).SequenceEqual(OctetLogWriter.MagicBytes))
         {
-            throw new InvalidDataException($"{path} is not a BACnet Tool Box raw serial log.");
+            throw new InvalidDataException($"{name} is not a BACnet Tool Box raw serial log.");
         }
 
-        return new OctetLogSource(path, BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(11)), (TimestampSource)header[10], new DateTime(BinaryPrimitives.ReadInt64LittleEndian(header.AsSpan(15)), DateTimeKind.Utc), realTime);
+        return new OctetLogSource(name, open, BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(11)), (TimestampSource)header[10], new DateTime(BinaryPrimitives.ReadInt64LittleEndian(header.AsSpan(15)), DateTimeKind.Utc), realTime);
     }
 
     public static bool IsOctetLog(string path)
     {
         using var stream = File.OpenRead(path);
+        return IsOctetLog(stream);
+    }
+
+    public static bool IsOctetLog(Stream stream)
+    {
         var magic = new byte[8];
         return stream.ReadAtLeast(magic, 8, throwOnEndOfStream: false) == 8 && magic.AsSpan().SequenceEqual(OctetLogWriter.MagicBytes);
     }
 
-    public string Name => $"{Path.GetFileName(_path)} @ {BaudRate}";
+    public string Name => $"{_name} @ {BaudRate}";
 
     public int BaudRate { get; }
 
@@ -96,7 +111,7 @@ public sealed class OctetLogSource : IOctetSource
 
     public async IAsyncEnumerable<SerialChunk> ReadAsync([EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        await using var stream = File.OpenRead(_path);
+        await using var stream = _open();
         stream.Position = 23;
         var head = new byte[16];
         var started = Stopwatch.GetTimestamp();
@@ -104,7 +119,13 @@ public sealed class OctetLogSource : IOctetSource
         {
             var ns = BinaryPrimitives.ReadInt64LittleEndian(head);
             var errors = (SerialLineErrors)BinaryPrimitives.ReadInt32LittleEndian(head.AsSpan(8));
-            var octets = new byte[BinaryPrimitives.ReadInt32LittleEndian(head.AsSpan(12))];
+            var length = BinaryPrimitives.ReadInt32LittleEndian(head.AsSpan(12));
+            if (length is < 0 or > MaxChunk)
+            {
+                throw new InvalidDataException($"{_name}: a record of {length} octets.");
+            }
+
+            var octets = new byte[length];
             await stream.ReadExactlyAsync(octets, cancellationToken).ConfigureAwait(false);
             var timestamp = (long)(ns * (Stopwatch.Frequency / 1e9));
             if (_realTime)
