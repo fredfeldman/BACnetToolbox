@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# CI sample: start a simulated device and the integration API on loopback, run ci_check.py and site_check.py against them, stop both.
+# CI sample: start the integration API on loopback, have it start a simulated device, run ci_check.py and site_check.py
+# against it, stop the API (the simulator stops with it).
 # Nothing leaves this computer. Writes results.xml, the test reports (JUnit and HTML) and api-audit.jsonl into $OUT_DIR. Exit 0 when all pass.
 #
 #   BACTB="dotnet src/BACnetToolbox.Cli/bin/Release/net10.0/bactb.dll" examples/ci/run-check.sh
@@ -21,18 +22,18 @@ export BACTB_API_TOKEN
 export BACTB_API_URL="http://127.0.0.1:$HTTP_PORT/api/v1/"
 [ -n "${GITHUB_ACTIONS:-}" ] && echo "::add-mask::$BACTB_API_TOKEN"
 
-$BACTB sim -i 127.0.0.1 --port "$SIM_PORT" --instance "$DEVICE" --objects ai:2,av:2,bo:1 --iam-to-asker -q --duration 10m \
-  > "$OUT_DIR/sim.out.log" 2> "$OUT_DIR/sim.err.log" &
-SIM=$!
 $BACTB serve --connect -i 127.0.0.1 --port "$CLIENT_PORT" --http-port "$HTTP_PORT" --allow-writes \
   --audit "$OUT_DIR/api-audit.jsonl" --duration 10m > "$OUT_DIR/serve.out.log" 2> "$OUT_DIR/serve.err.log" &
 API=$!
-trap 'kill $API $SIM 2>/dev/null || true' EXIT
+trap 'kill $API 2>/dev/null || true' EXIT
 
 for _ in $(seq 1 100); do
   curl -fs -H "Authorization: Bearer $BACTB_API_TOKEN" "${BACTB_API_URL}status" > /dev/null && break
   sleep 0.3
 done
+
+# The API runs the simulated device: on 127.0.0.1 the read level is enough, and it answers Who-Is directly.
+"$PYTHON" "$HERE/../python/simulators.py" start --instance "$DEVICE" --objects ai:2,av:2,bo:1 --port "$SIM_PORT"
 
 # Both run, so one failure does not hide the other's results.
 CODE=0

@@ -1,7 +1,8 @@
 # Integration API guide
 
 The integration API lets scripts, CI, other software and AI assistants drive a BACnet Tool Box connection:
-connect, discover, read, write, subscribe to COV, decode frames and follow events. It is HTTP + JSON under
+connect, discover, read, write, subscribe to COV, decode frames and follow events, and run simulated devices and
+emulated sites to test against. It is HTTP + JSON under
 `/api/v1`, described by an OpenAPI 3.1 document at `/api/v1/openapi.json`, with the same operations offered to
 assistants as MCP tools.
 
@@ -106,7 +107,7 @@ All paths are under `/api/v1`. The OpenAPI document has the full schemas.
 | `GET /networks` | This PC's networks, to name an interface | read |
 | `POST /connection` | Connect over B/IP: `{ "interface", "port", "bbmd" }` | read |
 | `DELETE /connection` | Disconnect (COV subscriptions are cancelled first) | read |
-| `POST /discover` | Who-Is as a job: `{ "seconds", "low", "high", "address" }` | read |
+| `POST /discover` | Who-Is as a job: `{ "seconds", "low", "high", "address", "network" }`; `network` (65535: all) asks the devices behind a router, the one at `address` or any | read |
 | `GET /devices`, `GET /devices/{i}` | Devices heard; one device's main properties | read |
 | `GET /devices/{i}/objects[?names=false]` | Object list | read |
 | `GET /devices/{i}/objects/{obj}/properties[/{prop}][?index=]` | All properties, or one | read |
@@ -155,6 +156,16 @@ All paths are under `/api/v1`. The OpenAPI document has the full schemas.
 | `POST /devices/{i}/test-sequence` | Test sequence, as a job: `{ "sequence" or "yaml", "variables" }`, with `"confirm": true` when it has write steps | read; write with `waitCov` steps; device control with `write` steps |
 | `POST /devices/{i}/soak` | Soak test, as a job: `{ "duration": "10m", "interval": "1s", "points": ["av:1"], "cov": ["av:1"], "minSuccess": 0.99 }` | read; write with `cov` |
 | `GET /jobs/{id}/report[?format=]` | A finished job's report. Tests: `junit` (default), `html`, `pdf`; soak also `csv`; inventory: `csv` (default), `xlsx` | read |
+| `GET /simulators`, `GET /simulators/{id}` | Simulated devices the API runs; one with its last 50 log lines | read |
+| `POST /simulators` | Start one: `{ "interface": "127.0.0.1", "port", "instance", "name", "objects": "ai:2,av:1" or "profile" or "emulation", "replay", "faults", "ipFaults", "confirm" }`; 201 | read on 127.0.0.1; device control elsewhere |
+| `GET /simulators/{id}/profile` | The profile it runs, with its faults now; never a password or a script | read |
+| `PUT /simulators/{id}/faults` | `{ "faults": [...], "ipFaults", "offline", "iamMaxApdu", "iamSegmentation" }` | as it was started |
+| `PUT /simulators/{id}/objects/{obj}/properties/{prop}` | Set a value inside it: `{ "value", "type" }` | as it was started |
+| `DELETE /simulators/{id}` | Stop it | as it was started |
+| `GET /sites`, `GET /sites/{id}` | Emulated sites the API runs; one with its log | read |
+| `POST /sites` | Start one: `{ "interface", "site": {site.json}, "profiles": { "name": {profile} }, "confirm" }`; 201 | read on 127.0.0.1; device control elsewhere |
+| `PUT /sites/{id}/devices/{i}/objects/{obj}/properties/{prop}` | Set a value inside one of its devices | as it was started |
+| `DELETE /sites/{id}` | Stop it | as it was started |
 | `POST /decode` | Decode a frame: `{ "hex": "810a…" }` | read |
 | `GET /jobs`, `GET /jobs/{id}`, `DELETE /jobs/{id}` | Jobs | read |
 | `GET /events` | Server-Sent Events | read |
@@ -333,6 +344,47 @@ Invoke-WebRequest "$b/jobs/$($test.id)/report?format=junit" -Headers $h -OutFile
 - **One at a time.** Only one job of each kind runs at once; another gets 409.
 - **Save reports** soon: the API keeps its last 100 jobs in memory until it stops.
 
+### Simulated devices and emulated sites
+
+What `bactb sim`, `bactb emulate` and `bactb sim --project` do, run by the API: a CI job or a script gets a device to
+test against without starting another program, and nothing is left running when the API stops.
+
+```powershell
+$json = @{ Method = "Post"; Headers = $h; ContentType = "application/json" }
+$sim = Invoke-RestMethod "$b/simulators" @json -Body '{"interface":"127.0.0.1","port":47809,"instance":4401,"objects":"ai:2,av:2,bo:1"}'
+Invoke-RestMethod "$b/discover" @json -Body '{"address":"127.0.0.1:47809","seconds":1}'
+Invoke-RestMethod "$b/simulators/$($sim.id)/faults" -Method Put -Headers $h -ContentType application/json `
+  -Body '{"faults":["service=read-property every=3 delay=800"]}'
+Invoke-RestMethod "$b/simulators/$($sim.id)" -Method Delete -Headers $h
+```
+
+- **Where it runs decides the level.** Name the interface, always. On `127.0.0.1` nothing leaves this computer, so the
+  read level is enough, whatever else the API allows. Any other interface answers the devices and front ends on that
+  network: that needs device control, `"confirm": true` and, in the app, your answer to the dialog. It is refused
+  before a socket is opened. Changing and stopping it needs the same level.
+- **Ports.** Without `port` it gets a free one, and `address` is where to find it. A named port is shared, as with
+  `bactb sim`: it listens there and sends from a port of its own, and both reach it.
+- **Who-Is.** It answers with an I-Am to the asker (`"iamToAsker": false` to broadcast), so a directed discover finds
+  it where loopback broadcasts do not arrive.
+- **Objects.** `objects` counts them by type (default `ai:2,av:2,bi:1,bv:1,msv:1`), `profile` is a simulator
+  profile (`bactb sim --save`), and `emulation` is a device profile (`.bacdev.json` from `bactb clone` or `learn`)
+  whose replies, errors and timing it copies; `instance` and `name` renumber it, `replay` answers recorded requests
+  with their recorded replies, and `noLatency` drops the recorded reply times. At most 5000 objects.
+- **Faults** are the rules of `bactb sim --fault` (e.g. `service=read-property object=av:1 error=property:unknown-property`,
+  `every=3 delay=800`), plus `ipFaults`, `offline` and the I-Am fields. `PUT …/faults` replaces only the parts you
+  send; `"faults": []` removes the rules.
+- **Setting a value** changes it inside the device, as its own program would, not over the network. Setting a present
+  value stops the object's function (sine, ramp …).
+- **Sites** are a `site.json` (routers, the networks behind them, and the devices on each, `"kind": "virtual"` or
+  `"mstp"` for a simulated trunk) with each profile it names, sent in the request: the API never reads files. Port 0
+  gives each router a free port. Find the devices through a router: `POST /discover` with `"address"` set to a router's
+  address and `"network": 65535`. At most 4 sites, 16 routers and 500 devices.
+- **Scripts never run.** A profile with `script` or `scriptFile` is refused: a script runs with the tool's rights. Use
+  `bactb emulate --allow-scripts` on this computer instead.
+- **Passwords.** A simulator's `password` is a stand-in for DCC and ReinitializeDevice tests. It is never shown or saved.
+- **Limits.** 16 simulators at once. All of them stop when the API stops; in the app, the API tab lists them with a
+  **Stop** button.
+
 ## Events
 
 `GET /events` is a Server-Sent Events stream. Each event looks like this:
@@ -362,6 +414,7 @@ Assistants get the same operations as tools, with JSON schemas and hints:
 | Write level | `write_property`, `relinquish`, `subscribe_cov`, `unsubscribe_cov`, `time_sync`, `create_object`, `send_text_message`, `acknowledge_alarm`, `add_recipient`, `remove_recipient`, `set_weekly_schedule`, `set_schedule_exceptions`, `set_calendar_dates`, `run_compliance_check` |
 | By what it does | `run_test_sequence`: read, write or device control, depending on its steps |
 | Device control | `device_communication_control`, `reinitialize_device`, `delete_object`, `you_are`, `time_sync_all`, `send_text_message_all`, `backup_device`, `write_file`, `restore_device` |
+| Simulators (read level on 127.0.0.1, device control elsewhere) | `list_simulators`, `get_simulator`, `start_simulator`, `set_simulator_faults`, `set_simulator_value`, `stop_simulator`, `list_sites`, `get_site`, `start_site`, `set_site_value`, `stop_site` |
 
 - **Same rules as any client.** Each tool runs the matching endpoint, so levels, `confirm`, the app's dialog and the
   audit file apply exactly as above. An assistant only sees the tools the level allows.
@@ -398,12 +451,13 @@ these scripts:
 | `add_holiday.py` | Adds a date to a calendar, keeping its other dates, and shows the list before and after | write |
 | `backup_and_restore.py` | Saves a device's backup to a file, or restores one after showing it and asking | device control |
 | `site_check.py` | Compares the site with its saved inventory, and runs compliance, sequence and soak tests with reports; made for a nightly run | read (write for compliance, device control for sequences that write) |
+| `simulators.py` | Starts, lists, changes and stops simulated devices and emulated sites (`site` reads site.json and its profiles here and sends them) | read on 127.0.0.1 |
 | `ci_check.py` | Device checks for CI, with JUnit XML | read (write for the command check) |
 
 They read `BACTB_API_URL` (default `http://127.0.0.1:47880/api/v1/`) and `BACTB_API_TOKEN`.
 
-[`examples/ci`](../examples/ci) runs `ci_check.py`, then `site_check.py` with a test sequence, the compliance check and
-a short soak test, against a simulated device and `bactb serve`, all on loopback. It writes `results.xml`, a JUnit and
+[`examples/ci`](../examples/ci) starts `bactb serve`, has it start a simulated device with `simulators.py`, then runs
+`ci_check.py`, and `site_check.py` with a test sequence, the compliance check and a short soak test, all on loopback. It writes `results.xml`, a JUnit and
 an HTML report for each test, and the API's audit file.
 
 | File | For |
@@ -412,14 +466,17 @@ an HTML report for each test, and the API's audit file.
 | `run-check.sh` | Linux and macOS |
 | `github-actions.yml` | GitHub Actions; copy it to `.github/workflows/` |
 
-The simulator runs with `--iam-to-asker`, so it answers Who-Is directly. It is then found on runners and containers
-where loopback broadcasts do not arrive.
+The simulator answers Who-Is directly, so it is found on runners and containers where loopback broadcasts do not
+arrive. It stops with the API, so a failed step leaves nothing running.
 
 ## Troubleshooting
 
 - **404 "has not been heard"**: discover first. Reads and writes go to devices heard on this connection.
 - **Discover finds nothing on loopback**: some PCs do not deliver broadcasts to 127.255.255.255. Send the Who-Is to
-  the device's address (`"address": "127.0.0.1:47809"`), and start simulators with `--iam-to-asker`.
+  the device's address (`"address": "127.0.0.1:47809"`), and start simulators with `--iam-to-asker` (the API's do so
+  already).
+- **Discover misses a site's devices**: they are behind a router. Send the Who-Is to the router's address with
+  `"network": 65535`.
 - **HTTP to `/api/v1/mcp` hangs or the connection drops**: some security software (seen with Norton) rewrites plain
   HTTP whose path ends in `/mcp`. Every other path is fine. Use `bactb mcp --url`, which uses the ordinary
   endpoints, or add an exclusion for the API's port.

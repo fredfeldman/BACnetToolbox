@@ -98,9 +98,11 @@ class Api:
 
     # -- devices and properties -----------------------------------------------------------------------
 
-    def discover(self, seconds: float = 3, low: Optional[int] = None, high: Optional[int] = None, address: Optional[str] = None) -> list:
-        """Who-Is (to address only, when given) and wait; returns the devices heard."""
-        job = self.request("POST", "discover", {"seconds": seconds, "low": low, "high": high, "address": address})
+    def discover(self, seconds: float = 3, low: Optional[int] = None, high: Optional[int] = None, address: Optional[str] = None,
+                 network: Optional[int] = None) -> list:
+        """Who-Is (to address only, when given) and wait; returns the devices heard. network (65535: all) asks the devices
+        behind a router: the one at address, or any."""
+        job = self.request("POST", "discover", {"seconds": seconds, "low": low, "high": high, "address": address, "network": network})
         return self.wait(job["id"], seconds + 30)["result"]["devices"]
 
     def wait(self, job_id: str, timeout: float = 330, on_message: Optional[Callable[[dict], None]] = None) -> dict:
@@ -294,6 +296,51 @@ class Api:
         # The request itself may wait for the person at the app to answer the confirm dialog.
         job = self.request(method, path, body, timeout=max(self.timeout, 300))
         return self.wait(job["id"], timeout, on_message)
+
+    # -- simulated devices and emulated sites -------------------------------------------------------------
+
+    def simulators(self) -> list:
+        return self.get("simulators")
+
+    def simulator(self, sim_id: str) -> dict:
+        """One simulator, with its last 50 log lines."""
+        return self.get(f"simulators/{_seg(sim_id)}")
+
+    def start_simulator(self, interface: str = "127.0.0.1", confirm: bool = False, **options: Any) -> dict:
+        """A simulated device the API runs until it stops. Options as POST /simulators: port, instance, name, objects
+        ("ai:2,av:1"), profile, emulation (a .bacdev.json as a dict), replay, faults, ipFaults … On 127.0.0.1 the read level
+        is enough; any other interface answers that network and needs device control and confirm."""
+        return self.request("POST", "simulators", {"interface": interface, "confirm": confirm, **options}, timeout=max(self.timeout, 300))
+
+    def set_simulator_faults(self, sim_id: str, confirm: bool = False, **faults: Any) -> dict:
+        """faults (list of rules, [] for none), ipFaults, offline, iamMaxApdu, iamSegmentation."""
+        return self.request("PUT", f"simulators/{_seg(sim_id)}/faults", {"confirm": confirm, **faults}, timeout=max(self.timeout, 300))
+
+    def set_simulator_value(self, sim_id: str, obj: str, prop: str, value: Any, confirm: bool = False) -> dict:
+        """Set a property inside the simulator, as its own program would."""
+        return self.request("PUT", f"simulators/{_seg(sim_id)}/objects/{_seg(obj)}/properties/{_seg(prop)}",
+                            {"value": value, "confirm": confirm}, timeout=max(self.timeout, 300))
+
+    def stop_simulator(self, sim_id: str, confirm: bool = False) -> dict:
+        return self.request("DELETE", f"simulators/{_seg(sim_id)}", query={"confirm": "true" if confirm else None}, timeout=max(self.timeout, 300))
+
+    def sites(self) -> list:
+        return self.get("sites")
+
+    def site(self, site_id: str) -> dict:
+        return self.get(f"sites/{_seg(site_id)}")
+
+    def start_site(self, site: dict, profiles: dict, interface: str = "127.0.0.1", confirm: bool = False) -> dict:
+        """A whole emulated site: site.json as a dict, and each device profile it names as a dict under that name."""
+        return self.request("POST", "sites", {"interface": interface, "site": site, "profiles": profiles, "confirm": confirm},
+                            timeout=max(self.timeout, 300))
+
+    def set_site_value(self, site_id: str, device: int, obj: str, prop: str, value: Any, confirm: bool = False) -> dict:
+        return self.request("PUT", f"sites/{_seg(site_id)}/devices/{device}/objects/{_seg(obj)}/properties/{_seg(prop)}",
+                            {"value": value, "confirm": confirm}, timeout=max(self.timeout, 300))
+
+    def stop_site(self, site_id: str, confirm: bool = False) -> dict:
+        return self.request("DELETE", f"sites/{_seg(site_id)}", query={"confirm": "true" if confirm else None}, timeout=max(self.timeout, 300))
 
     # -- events ----------------------------------------------------------------------------------------
 

@@ -2,9 +2,10 @@
 
 - [`python/`](python): a small client for the integration API (`bactb_api.py`, standard library only) and scripts to
   discover and read, write and relinquish, watch COV, follow alarms, work with trends, calendars and backups, compare a
-  site with its saved inventory, run compliance, sequence and soak tests, and check a device in CI.
-- [`ci/`](ci): run a device check against a simulated device and `bactb serve` on loopback (PowerShell, bash, and a
-  GitHub Actions workflow to copy into `.github/workflows/`).
+  site with its saved inventory, run compliance, sequence and soak tests, start simulated devices and emulated sites,
+  and check a device in CI.
+- [`ci/`](ci): run a device check against `bactb serve` on loopback and a simulated device the API starts (PowerShell,
+  bash, and a GitHub Actions workflow to copy into `.github/workflows/`).
 
 The guide is [docs/integration-api.md](../docs/integration-api.md). Run the scripts against a simulator
 (`bactb sim -i 127.0.0.1 --iam-to-asker`) or with the site owner's permission: several scripts change devices

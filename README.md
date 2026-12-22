@@ -128,7 +128,9 @@ An HTTP + JSON API for scripts, CI, other software and AI assistants (MCP): conn
 objects and properties, read lists by range, find objects (Who-Has), hear new devices (Who-Am-I), read alarms and
 event enrollments, read schedules, calendars and trend logs (JSON or CSV), list and read files, inventory
 the site and compare it with an earlier inventory, export EDE point lists, run soak tests and read-only test sequences, decode frames, and follow events (Server-Sent Events), including event notifications sent to this
-computer. It is read only unless whoever
+computer. Clients can also start simulated devices, emulate a device from its profile and run whole emulated sites
+(routers, networks and devices), with faults: on 127.0.0.1 that needs only the read level, since nothing leaves this
+PC; on any other interface they answer that network, so it is device control. It is read only unless whoever
 starts it allows more:
 
 - **Write** (`--allow-writes`, or "Clients may" on the API tab): write properties, relinquish priorities, COV
@@ -197,9 +199,9 @@ app's confirm dialog and the audit file. Device-control tools need `confirm: tru
 
 The full guide (safety rules, values and errors, every endpoint, events, MCP, troubleshooting) is
 [docs/integration-api.md](docs/integration-api.md). [examples/python](examples/python) has a standard-library client
-and scripts (discover and read, write and relinquish, watch COV, follow and acknowledge alarms, save a trend log as CSV, add a holiday to a calendar, back up and restore a device, a nightly site check with inventory changes and test reports, a CI check with JUnit output), and
-[examples/ci](examples/ci) runs that check against `bactb sim --iam-to-asker` and `bactb serve` on loopback, with a
-GitHub Actions workflow to copy.
+and scripts (discover and read, write and relinquish, watch COV, follow and acknowledge alarms, save a trend log as CSV, add a holiday to a calendar, back up and restore a device, a nightly site check with inventory changes and test reports, start simulators and emulated sites, a CI check with JUnit output), and
+[examples/ci](examples/ci) runs that check against `bactb serve` on loopback and a simulated device the API starts,
+with a GitHub Actions workflow to copy.
 
 ## Repository layout
 

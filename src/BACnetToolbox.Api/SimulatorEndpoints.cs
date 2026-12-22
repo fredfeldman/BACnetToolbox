@@ -330,7 +330,7 @@ internal static class SimulatorEndpoints
         spec = spec with { Device = device, MstpFaults = null };
         var (_, own) = spec.Build();
         var ip = BipFaults.Parse(new[] { spec.IpFaults, body.IpFaults }.Where(x => !string.IsNullOrWhiteSpace(x)).Cast<string>());
-        return new SimPlan("simulated device", device.Instance, device.Name, spec.Objects.Count, [.. own, .. extra], ip,
+        return new SimPlan("simulated device", device.Instance, device.Name, spec.Objects.Count + 1, [.. own, .. extra], ip,
             n =>
             {
                 var (objects, _) = spec.Build();

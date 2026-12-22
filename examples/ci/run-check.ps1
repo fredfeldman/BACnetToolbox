@@ -1,10 +1,11 @@
 <#
 .SYNOPSIS
-  CI sample: start a simulated device and the integration API on loopback, run ci_check.py and site_check.py against them, stop both.
+  CI sample: start the integration API on loopback, have it start a simulated device, run ci_check.py and site_check.py
+  against it, stop the API (the simulator stops with it).
 
 .DESCRIPTION
-  Nothing leaves this computer: the simulator, the API and the check all use 127.0.0.1. The simulator answers Who-Is
-  directly (--iam-to-asker), so it is found where loopback broadcasts do not arrive.
+  Nothing leaves this computer: the API, its simulator and the check all use 127.0.0.1. The simulator answers Who-Is
+  directly, so it is found where loopback broadcasts do not arrive.
   Writes results.xml, the test reports (JUnit and HTML) and api-audit.jsonl into -OutDir. Exit code 0 when every check passes.
 
 .EXAMPLE
@@ -41,8 +42,6 @@ $bytes = [byte[]]::new(32); $rng = [Security.Cryptography.RandomNumberGenerator]
 $env:BACTB_API_TOKEN = [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
 $env:BACTB_API_URL = "http://127.0.0.1:$HttpPort/api/v1/"
 
-$sim = Start-Bactb @("sim", "-i", "127.0.0.1", "--port", "$SimPort", "--instance", "$Device", "--objects", "ai:2,av:2,bo:1",
-    "--iam-to-asker", "-q", "--duration", "10m") "sim"
 $api = Start-Bactb @("serve", "--connect", "-i", "127.0.0.1", "--port", "$ClientPort", "--http-port", "$HttpPort",
     "--allow-writes", "--audit", (Join-Path $OutDir "api-audit.jsonl"), "--duration", "10m") "serve"
 try {
@@ -53,6 +52,10 @@ try {
         catch { if ((Get-Date) -gt $until) { throw "The API did not start: see serve.err.log" }; Start-Sleep -Milliseconds 300 }
     }
 
+    # The API runs the simulated device: on 127.0.0.1 the read level is enough.
+    & $Python (Join-Path $scripts "simulators.py") start --instance $Device --objects ai:2,av:2,bo:1 --port $SimPort
+    if ($LASTEXITCODE -ne 0) { throw "The API did not start the simulated device." }
+
     # Both run, so one failure does not hide the other's results.
     & $Python (Join-Path $scripts "ci_check.py") --device $Device --address "127.0.0.1:$SimPort" --junit (Join-Path $OutDir "results.xml")
     $code = $LASTEXITCODE
@@ -61,7 +64,7 @@ try {
     if ($LASTEXITCODE -ne 0) { $code = 1 }
 }
 finally {
-    foreach ($p in $api, $sim) { if (-not $p.HasExited) { Stop-Process -Id $p.Id } }
+    if (-not $api.HasExited) { Stop-Process -Id $api.Id }
     Remove-Item Env:BACTB_API_TOKEN, Env:BACTB_API_URL
 }
 exit $code
