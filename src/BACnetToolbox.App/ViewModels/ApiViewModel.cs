@@ -168,6 +168,7 @@ public sealed partial class ApiViewModel : ObservableObject
             DisconnectWhenLost = false,
             Level = level,
             Audit = audit,
+            KnownAgentsPath = MstpAnalyzerViewModel.KnownAgentsPath,
             Approve = ApproveAsync,
         }, _main.Write);
         AuditPath = audit?.Path ?? "none (read only)";

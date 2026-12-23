@@ -156,35 +156,8 @@ internal static class MstpCommands
 
     private static async Task<int?> DetectBaudAsync(string portName, TimeSpan probe, CancellationToken ct)
     {
-        BaudScore? best = null;
-        foreach (var rate in MstpBaudDetector.StandardRates)
-        {
-            var octets = new List<byte>();
-            await using (var source = SerialOctetSource.Open(portName, rate))
-            {
-                using var window = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                window.CancelAfter(probe);
-                try
-                {
-                    await foreach (var chunk in source.ReadAsync(window.Token))
-                    {
-                        octets.AddRange(chunk.Octets);
-                    }
-                }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-                {
-                }
-            }
-
-            ct.ThrowIfCancellationRequested();
-            var score = MstpBaudDetector.Score(rate, octets.ToArray());
-            Console.Error.WriteLine($"  {rate,6} baud: {score.ValidFrames} good frames, {score.BadFrames} bad, {score.NoiseOctets} noise octets of {score.Octets}");
-            if (score.LooksRight && (best is null || score.Score > best.Score))
-            {
-                best = score;
-            }
-        }
-
+        var best = await MstpBaudDetector.DetectAsync(rate => SerialOctetSource.Open(portName, rate), probe,
+            s => Console.Error.WriteLine($"  {s.BaudRate,6} baud: {s.ValidFrames} good frames, {s.BadFrames} bad, {s.NoiseOctets} noise octets of {s.Octets}"), ct);
         if (best is not null)
         {
             Console.Error.WriteLine($"Using {best.BaudRate} baud.");

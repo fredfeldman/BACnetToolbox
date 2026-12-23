@@ -49,6 +49,12 @@ public sealed record ApiOptions
     /// <summary>Where changes are recorded (JSON lines). Required above the read level.</summary>
     public AuditFile? Audit { get; init; }
 
+    /// <summary>The MS/TP agents this PC trusts (known-agents.json), read only: the API never adds one. Null: clients give the fingerprint.</summary>
+    public string? KnownAgentsPath { get; init; }
+
+    /// <summary>Token for agents in <see cref="KnownAgentsPath"/> when a client gives none. Never sent to any other agent.</summary>
+    public string? AgentToken { get; init; }
+
     /// <summary>Listen on <see cref="Listen"/>:<see cref="Port"/>. Off for <c>bactb mcp</c>, whose only client is the assistant on stdio.</summary>
     public bool Listening { get; init; } = true;
 

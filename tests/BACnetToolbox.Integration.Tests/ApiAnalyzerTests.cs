@@ -51,7 +51,7 @@ public sealed class ApiAnalyzerTests : IAsyncLifetime
     }
 
     /// <summary>Device 5 announced from two addresses, a read answered in 20 ms, and one never answered.</summary>
-    private static byte[] IpCapture() => File(LinkTypes.Ethernet, new IpAnalyzerTests.Capture()
+    internal static byte[] IpCapture() => File(LinkTypes.Ethernet, new IpAnalyzerTests.Capture()
         .Add(0, "10.0.0.5:47808", "10.0.0.255:47808", IpAnalyzerTests.Broadcast(IpAnalyzerTests.IAm(5)))
         .Add(0.1, "10.0.0.6:47808", "10.0.0.255:47808", IpAnalyzerTests.Broadcast(IpAnalyzerTests.IAm(5)))
         .Add(0.2, "10.0.0.5:47808", "10.0.0.255:47808", IpAnalyzerTests.Broadcast(IpAnalyzerTests.IAm(5)))

@@ -65,7 +65,7 @@ public sealed class ApiServer : IAsyncDisposable
     /// <summary>Simulated devices started by clients; they stop with the API.</summary>
     public ApiSimulators Simulators { get; }
 
-    /// <summary>The captures analyzed for clients; in memory only.</summary>
+    /// <summary>The captures and live sources analyzed for clients; in memory only.</summary>
     public ApiAnalyzers Analyzers { get; } = new();
 
     /// <summary>The clients seen so far.</summary>
@@ -400,20 +400,25 @@ public sealed class ApiServer : IAsyncDisposable
 
     /// <summary>
     /// Start a job that changes a device: level, confirm and approval first (as any change), one job of a kind at a time.
-    /// The audit file gets a line when it starts and another with how it ended.
+    /// The audit file gets a line when it starts and another with how it ended. <paramref name="ready"/> replaces the
+    /// one-of-a-kind check, and opens what the job needs; what it throws refuses the request.
     /// </summary>
-    internal async Task<JobView> ChangeJobAsync(HttpContext ctx, ApiLevel level, string kind, string action, bool confirm, Func<JobManager.Job, CancellationToken, Task<object?>> work)
+    internal async Task<JobView> ChangeJobAsync(HttpContext ctx, ApiLevel level, string kind, string action, bool confirm, Func<JobManager.Job, CancellationToken, Task<object?>> work, Func<Task>? ready = null)
     {
         var change = new ApiChange(ClientName(ctx), ClientAddress(ctx), level, action);
-        return await ChangeAsync(ctx, level, action, confirm, () =>
+        return await ChangeAsync(ctx, level, action, confirm, async () =>
         {
             // Checked here, after the approval: the person at the app may have taken a while to answer.
-            if (Jobs.Running(kind) is { } running)
+            if (ready is not null)
+            {
+                await ready().ConfigureAwait(false);
+            }
+            else if (Jobs.Running(kind) is { } running)
             {
                 throw new ApiException(StatusCodes.Status409Conflict, $"A {kind} is already running: {running.Id}.");
             }
 
-            return Task.FromResult(Jobs.Start(kind, async (job, ct) =>
+            return Jobs.Start(kind, async (job, ct) =>
             {
                 try
                 {
@@ -431,7 +436,7 @@ public sealed class ApiServer : IAsyncDisposable
                     Record(change, $"{job.Id} failed: {ApiErrors.Describe(ex).Error}");
                     throw;
                 }
-            }));
+            });
         }).ConfigureAwait(false);
     }
 
@@ -566,6 +571,7 @@ public sealed class ApiServer : IAsyncDisposable
         _unhook.Clear();
         Jobs.CancelAll();
         await Simulators.DisposeAsync().ConfigureAwait(false);
+        await Analyzers.IdleAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
 
         // Recipient_List entries added through the API go with it, as they would with the connection.
         if (Session.Enrolments.Any(e => e.Owner == EnrolmentOwner))

@@ -1,5 +1,6 @@
 using System.Globalization;
 using BACnetToolbox.Datalink.Mstp;
+using BACnetToolbox.Engine.IpAnalysis;
 using BACnetToolbox.Protocol;
 using BACnetToolbox.Protocol.Application;
 using BACnetToolbox.Protocol.Network;
@@ -151,6 +152,9 @@ public sealed record MstpEvent(long Timestamp, string Kind, string Text, byte? N
 /// </summary>
 public sealed record MstpTransaction(long Timestamp, byte Client, byte Server, string Service, string Outcome, double? LatencyMs, bool Retry);
 
+/// <summary>A hint with its kind (node-errors, lost-token, duplicate-mac …), the node it is about, and how often it was seen.</summary>
+public sealed record MstpFinding(FindingSeverity Severity, string Kind, string Text, byte? Node = null, long Count = 1);
+
 /// <summary>A snapshot of what the analyzer has found.</summary>
 public sealed record MstpBusReport
 {
@@ -203,7 +207,10 @@ public sealed record MstpBusReport
 
     public required IReadOnlyList<MstpEvent> Events { get; init; }
 
-    public required IReadOnlyList<string> Hints { get; init; }
+    public required IReadOnlyList<MstpFinding> Findings { get; init; }
+
+    /// <summary>The findings' texts.</summary>
+    public IReadOnlyList<string> Hints => [.. Findings.Select(f => f.Text)];
 
     /// <summary>True when timestamps are precise enough to check sub-20 ms timings (turnaround, usage delay).</summary>
     public bool FineTiming => TimestampSource != TimestampSource.SerialDriver;
@@ -728,76 +735,77 @@ public sealed class MstpBusAnalyzer
             PollOverhead = duration <= 0 ? 0 : Ms(_pollWaitTicks) / 1000 / duration,
             Nodes = nodes,
             Events = [.. _events],
-            Hints = [],
+            Findings = [],
         };
-        return report with { Hints = Hints(report) };
+        return report with { Findings = Find(report) };
     }
 
-    private static List<string> Hints(MstpBusReport r)
+    private static List<MstpFinding> Find(MstpBusReport r)
     {
-        var hints = new List<string>();
+        var hints = new List<MstpFinding>();
+        void Add(FindingSeverity severity, string kind, string text, byte? node = null, long count = 1) => hints.Add(new MstpFinding(severity, kind, text, node, count));
         var errors = r.HeaderCrcErrors + r.DataCrcErrors + r.TruncatedFrames + r.TooLongFrames + r.LineErrors;
         var totalBlamed = r.Nodes.Sum(n => n.ErrorsOnItsTurn);
         foreach (var n in r.Nodes.Where(n => n.ErrorsOnItsTurn >= 3 && n.ErrorsOnItsTurn * 2 >= totalBlamed))
         {
-            hints.Add($"Errors cluster on node {n.Mac}'s turn ({n.ErrorsOnItsTurn} of {totalBlamed}). Check that node's wiring: A/B polarity, termination (120 Ω at the two ends only), bias, and shield/common reference [TIA-485].");
+            Add(FindingSeverity.Problem, "node-errors", $"Errors cluster on node {n.Mac}'s turn ({n.ErrorsOnItsTurn} of {totalBlamed}). Check that node's wiring: A/B polarity, termination (120 Ω at the two ends only), bias, and shield/common reference [TIA-485].", n.Mac, n.ErrorsOnItsTurn);
         }
 
         if (errors > 0 && hints.Count == 0 && totalBlamed > 0)
         {
-            hints.Add($"{errors} broken frames spread across nodes: suspect the segment as a whole (missing or extra termination, no bias, cable too long for {r.BaudRate} baud, star wiring).");
+            Add(FindingSeverity.Warning, "broken-frames", $"{errors} broken frames spread across nodes: suspect the segment as a whole (missing or extra termination, no bias, cable too long for {r.BaudRate} baud, star wiring).", null, errors);
         }
 
         if (r.Octets > 200 && r.NoiseOctets * 50 > r.Octets)
         {
-            hints.Add(string.Create(CultureInfo.InvariantCulture, $"{100.0 * r.NoiseOctets / r.Octets:0.#}% of octets are outside any frame: wrong baud rate, a floating line (no bias) or reflections."));
+            Add(FindingSeverity.Warning, "noise", string.Create(CultureInfo.InvariantCulture, $"{100.0 * r.NoiseOctets / r.Octets:0.#}% of octets are outside any frame: wrong baud rate, a floating line (no bias) or reflections."), null, r.NoiseOctets);
         }
 
         foreach (var n in r.Nodes.Where(n => n.TimesPolled >= 5 && n.PollReplies > 0 && n.PollReplies * 5 < n.TimesPolled * 4))
         {
-            hints.Add($"Node {n.Mac} answers only {n.PollReplies} of {n.TimesPolled} Poll-For-Master frames: marginal signal, a baud mismatch, or a node that is busy or resetting.");
+            Add(FindingSeverity.Warning, "poll-replies", $"Node {n.Mac} answers only {n.PollReplies} of {n.TimesPolled} Poll-For-Master frames: marginal signal, a baud mismatch, or a node that is busy or resetting.", n.Mac, n.TimesPolled - n.PollReplies);
         }
 
         foreach (var n in r.Nodes.Where(n => n.MissedTokens >= 3 || n.DropOuts >= 2))
         {
             var what = string.Join(" and ", new[] { n.MissedTokens > 0 ? $"missed {n.MissedTokens} tokens" : null, n.DropOuts > 0 ? $"dropped out of the ring {n.DropOuts} times" : null }.Where(x => x is not null));
-            hints.Add($"Node {n.Mac} {what}: check its power and wiring, and whether it resets.");
+            Add(FindingSeverity.Warning, "missed-tokens", $"Node {n.Mac} {what}: check its power and wiring, and whether it resets.", n.Mac, n.MissedTokens + n.DropOuts);
         }
 
         if (r.SuggestedMaxMaster is { } s)
         {
-            hints.Add(string.Create(CultureInfo.InvariantCulture, $"Masters poll up to address {r.HighestPolled} but the highest master is {r.HighestMaster}. Setting Max_Master to {s} on every master (plus room for planned devices) cuts the {100 * r.PollOverhead:0.#}% of bus time spent polling empty addresses."));
+            Add(FindingSeverity.Info, "max-master", string.Create(CultureInfo.InvariantCulture, $"Masters poll up to address {r.HighestPolled} but the highest master is {r.HighestMaster}. Setting Max_Master to {s} on every master (plus room for planned devices) cuts the {100 * r.PollOverhead:0.#}% of bus time spent polling empty addresses."));
         }
 
         var duplicates = r.Events.Where(e => e.Kind == "duplicate-mac").Select(e => e.Node).Distinct().ToList();
         foreach (var d in duplicates)
         {
-            hints.Add($"Two devices probably share MAC {d}: the token forks or a poll gets two replies. Find both and readdress one.");
+            Add(FindingSeverity.Problem, "duplicate-mac", $"Two devices probably share MAC {d}: the token forks or a poll gets two replies. Find both and readdress one.", d, r.Events.Count(e => e.Kind == "duplicate-mac" && e.Node == d));
         }
 
         if (r.LostTokens > 0)
         {
-            hints.Add($"The token was lost {r.LostTokens} time(s): a node reset or crashed while holding it, or the line dropped out. Check the events around each loss.");
+            Add(FindingSeverity.Problem, "lost-token", $"The token was lost {r.LostTokens} time(s): a node reset or crashed while holding it, or the line dropped out. Check the events around each loss.", null, r.LostTokens);
         }
 
         foreach (var n in r.Nodes.Where(n => n.LateReplies > 0))
         {
-            hints.Add(string.Create(CultureInfo.InvariantCulture, $"Node {n.Mac} replied late {n.LateReplies} time(s) (max {n.ReplyLatency.Max:0} ms, limit {MstpTiming.TreplyDelayMs} ms). Clients will time out; the device should send Reply-Postponed instead."));
+            Add(FindingSeverity.Warning, "late-reply", string.Create(CultureInfo.InvariantCulture, $"Node {n.Mac} replied late {n.LateReplies} time(s) (max {n.ReplyLatency.Max:0} ms, limit {MstpTiming.TreplyDelayMs} ms). Clients will time out; the device should send Reply-Postponed instead."), n.Mac, n.LateReplies);
         }
 
         foreach (var n in r.Nodes.Where(n => n.RequestsUnanswered >= 3))
         {
-            hints.Add($"{n.RequestsUnanswered} requests to node {n.Mac} got no reply.");
+            Add(FindingSeverity.Warning, "unanswered", $"{n.RequestsUnanswered} requests to node {n.Mac} got no reply.", n.Mac, n.RequestsUnanswered);
         }
 
         if (r.Utilisation > 0.6)
         {
-            hints.Add(string.Create(CultureInfo.InvariantCulture, $"The bus is busy {100 * r.Utilisation:0}% of the time. Reduce polling/COV traffic, raise the baud rate, or split the trunk."));
+            Add(FindingSeverity.Warning, "busy-bus", string.Create(CultureInfo.InvariantCulture, $"The bus is busy {100 * r.Utilisation:0}% of the time. Reduce polling/COV traffic, raise the baud rate, or split the trunk."));
         }
 
         if (!r.FineTiming)
         {
-            hints.Add("Timestamps come from the serial driver (USB adds 1–16 ms jitter): times under about 20 ms (usage delay, turnaround) are approximate.");
+            Add(FindingSeverity.Info, "coarse-timing", "Timestamps come from the serial driver (USB adds 1–16 ms jitter): times under about 20 ms (usage delay, turnaround) are approximate.");
         }
 
         return hints;

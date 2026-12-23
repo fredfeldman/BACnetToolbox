@@ -76,6 +76,44 @@ public static class MstpBaudDetector
 {
     public static readonly IReadOnlyList<int> StandardRates = [9600, 19200, 38400, 57600, 76800, 115200];
 
+    /// <summary>
+    /// Listens at each standard rate for <paramref name="probe"/> and picks the one that decodes best; null when none
+    /// looks right. <paramref name="open"/> opens the line at a rate (listen-only); each one is closed again.
+    /// </summary>
+    public static async Task<BaudScore?> DetectAsync(Func<int, IOctetSource> open, TimeSpan probe, Action<BaudScore>? tried, CancellationToken ct)
+    {
+        BaudScore? best = null;
+        foreach (var rate in StandardRates)
+        {
+            var octets = new List<byte>();
+            await using (var source = open(rate))
+            {
+                using var window = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                window.CancelAfter(probe);
+                try
+                {
+                    await foreach (var chunk in source.ReadAsync(window.Token).ConfigureAwait(false))
+                    {
+                        octets.AddRange(chunk.Octets);
+                    }
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                }
+            }
+
+            ct.ThrowIfCancellationRequested();
+            var score = Score(rate, octets.ToArray());
+            tried?.Invoke(score);
+            if (score.LooksRight && (best is null || score.Score > best.Score))
+            {
+                best = score;
+            }
+        }
+
+        return best;
+    }
+
     public static BaudScore Score(int baudRate, ReadOnlySpan<byte> octets)
     {
         var receiver = new MstpReceiver(new MstpReceiverOptions { BaudRate = baudRate });

@@ -413,11 +413,28 @@ public sealed record SiteRouterView(string Address, long Forwarded);
 
 public sealed record SiteDeviceView(uint Instance, string Name, long Requests);
 
-/// <summary>POST /analyzers: kind ip or mstp, the capture itself as base64, a name for it, and the trunk's baud rate (mstp).</summary>
-public sealed record AnalyzerRequest(string? Kind = null, byte[]? File = null, string? Name = null, int? Baud = null);
+/// <summary>
+/// POST /analyzers: kind ip or mstp, a name, the trunk's baud rate (mstp), and either file (the capture itself as base64)
+/// or source: a capture interface (ip), or a serial port, agent://HOST or sim (mstp), with how long to listen, a capture
+/// filter (ip), and an agent's token, certificate fingerprint and whether TLS interception is accepted.
+/// </summary>
+public sealed record AnalyzerRequest(string? Kind = null, byte[]? File = null, string? Name = null, int? Baud = null,
+    string? Source = null, string? Duration = null, string? Filter = null, string? AgentToken = null, string? Fingerprint = null, bool AcceptIntercepted = false)
+{
+    /// <summary>Without the token, wherever this ends up.</summary>
+    public override string ToString() => $"AnalyzerRequest {{ Kind = {Kind}, Source = {Source} }}";
+}
+
+/// <summary>GET /analyzers/sources: npcap is its version, or null with npcapProblem.</summary>
+public sealed record AnalyzerSourcesView(string? Npcap, string? NpcapProblem, IReadOnlyList<CaptureInterfaceView> Interfaces, IReadOnlyList<string> SerialPorts);
+
+public sealed record CaptureInterfaceView(string Name, string? Description, IReadOnlyList<string> Addresses, bool Up, bool Loopback);
+
+/// <summary>A <c>finding</c> event: an analyzer found something new. count is what it was then.</summary>
+public sealed record FindingEventView(string Analyzer, string Kind, string Source, AnalyzerFindingView Finding);
 
 /// <summary>An analysis. ip or mstp (by its kind) has the results; the list leaves them out.</summary>
-public sealed record AnalyzerView(string Id, string Kind, string Source, string State, string StartedBy, DateTime StartedUtc, string? Error,
+public sealed record AnalyzerView(string Id, string Kind, string Source, bool Live, string State, string StartedBy, DateTime StartedUtc, string? Error,
     IReadOnlyList<string> Notes, int Transactions, IpAnalysisView? Ip, MstpAnalysisView? Mstp);
 
 /// <summary>A health check that found something: severity info, warning or problem.</summary>
@@ -440,7 +457,7 @@ public sealed record TimingView(int Count, double Min, double Median, double Mea
 public sealed record MstpAnalysisView(int Baud, bool FineTiming, double Seconds, int ValidFrames, IReadOnlyDictionary<string, int> FramesByType,
     int HeaderCrcErrors, int DataCrcErrors, int TruncatedFrames, int TooLongFrames, int LineErrors, long Octets, long NoiseOctets,
     double Utilisation, double PollOverhead, IReadOnlyList<int> Ring, int RingChanges, int LostTokens, TimingView? TokenLoopMs,
-    int? HighestMaster, int? HighestPolled, int? SuggestedMaxMaster, IReadOnlyList<string> Hints, IReadOnlyList<MstpNodeView> Nodes,
+    int? HighestMaster, int? HighestPolled, int? SuggestedMaxMaster, IReadOnlyList<string> Hints, IReadOnlyList<AnalyzerFindingView> Findings, IReadOnlyList<MstpNodeView> Nodes,
     int EventCount, IReadOnlyList<MstpEventView> Events);
 
 public sealed record MstpNodeView(int Mac, string Role, int FramesSent, int TokensSent, int TokensReceived, int MissedTokens, int DropOuts,

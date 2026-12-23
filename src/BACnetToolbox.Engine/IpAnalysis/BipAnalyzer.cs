@@ -37,6 +37,9 @@ public sealed record IpAnalyzerOptions
 
     /// <summary>The same broadcast seen again within this window is a duplicate.</summary>
     public TimeSpan DuplicateWindow { get; init; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>Transactions (and latencies per device) kept for the report; later ones still count in the statistics.</summary>
+    public int MaxTransactions { get; init; } = int.MaxValue;
 }
 
 /// <summary>Traffic of one device (by its BACnet address), as a server and as a sender.</summary>
@@ -98,6 +101,7 @@ public sealed record IpAnalysisReport(
 /// </summary>
 public sealed class BipAnalyzer(IpAnalyzerOptions? options = null)
 {
+    private const int MaxSeen = 10_000;
     private readonly IpAnalyzerOptions _options = options ?? new IpAnalyzerOptions();
     private readonly Dictionary<string, IpDeviceStats> _devices = [];
     private readonly Dictionary<(string Client, string Server, byte Invoke), Open> _open = [];
@@ -130,6 +134,12 @@ public sealed class BipAnalyzer(IpAnalyzerOptions? options = null)
 
         public int Segments { get; set; }
     }
+
+    /// <summary>A request got its last reply or timed out, also past <see cref="IpAnalyzerOptions.MaxTransactions"/>.</summary>
+    public event Action<IpTransaction>? TransactionClosed;
+
+    /// <summary>Live captures: time passes also when no packet arrives, so unanswered requests time out.</summary>
+    public void Advance(DateTime nowUtc) => Expire(nowUtc);
 
     /// <summary>Count a frame that was not BACnet (for the totals).</summary>
     public void CountOther() => _packets++;
@@ -238,6 +248,15 @@ public sealed class BipAnalyzer(IpAnalyzerOptions? options = null)
         var key = ContentHash(npdu);
         if (!_seen.TryGetValue(key, out var copies))
         {
+            if (_seen.Count >= MaxSeen)
+            {
+                // A long capture: contents not repeated lately cannot be duplicates any more.
+                foreach (var old in _seen.Where(s => s.Value.TrueForAll(c => now - c.Time > _options.DuplicateWindow)).Select(s => s.Key).ToList())
+                {
+                    _seen.Remove(old);
+                }
+            }
+
             _seen[key] = copies = [];
         }
 
@@ -481,12 +500,18 @@ public sealed class BipAnalyzer(IpAnalyzerOptions? options = null)
                 break;
         }
 
-        if (latency is { } ms && outcome != "timeout")
+        if (latency is { } ms && outcome != "timeout" && server.LatencyMs.Count < _options.MaxTransactions)
         {
             server.LatencyMs.Add(ms);
         }
 
-        _transactions.Add(new IpTransaction(open.Time, key.Client, key.Server, key.Invoke, open.Service, outcome, outcome == "timeout" ? null : latency, open.Segments, open.Retries));
+        var closed = new IpTransaction(open.Time, key.Client, key.Server, key.Invoke, open.Service, outcome, outcome == "timeout" ? null : latency, open.Segments, open.Retries);
+        if (_transactions.Count < _options.MaxTransactions)
+        {
+            _transactions.Add(closed);
+        }
+
+        TransactionClosed?.Invoke(closed);
     }
 
     private void Expire(DateTime now)

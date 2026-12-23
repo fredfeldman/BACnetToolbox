@@ -23,6 +23,9 @@ public sealed record AgentClientOptions
     /// <summary>JSON file of host:port → fingerprint seen before. A changed certificate is refused.</summary>
     public string? KnownAgentsPath { get; init; }
 
+    /// <summary>Refuse an agent that is neither in <see cref="KnownAgentsPath"/> nor given by <see cref="Fingerprint"/>, before the token is sent (nobody is there to check a first certificate).</summary>
+    public bool RequireKnown { get; init; }
+
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(10);
 
     /// <summary>
@@ -218,7 +221,9 @@ public sealed class AgentConnection : IAsyncDisposable
                 : throw new AuthenticationExceptionWithFingerprint($"The certificate of the agent at {key} has changed (was {stored}, now {seen}). If the agent was reinstalled, remove its line from {options.KnownAgentsPath} or pass --fingerprint.");
         }
 
-        return true;
+        return options.RequireKnown
+            ? throw new AuthenticationExceptionWithFingerprint($"The agent at {key} is not known on this PC; its certificate is {seen}. Check that against 'bactb-agent fingerprint' on the agent, then give it as the fingerprint.")
+            : true;
     }
 
     private static Dictionary<string, string> Load(string? path) =>

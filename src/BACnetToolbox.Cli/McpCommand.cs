@@ -82,6 +82,8 @@ internal static class McpCommand
                 Token = ApiOptions.NewToken(),
                 Level = level,
                 Audit = auditFile,
+                KnownAgentsPath = Connection.KnownAgentsPath,
+                AgentToken = Environment.GetEnvironmentVariable("BACTB_AGENT_TOKEN"),
             }, Console.Error.WriteLine, ct);
             if (auditFile is not null)
             {

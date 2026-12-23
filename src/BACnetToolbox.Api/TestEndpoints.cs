@@ -82,8 +82,10 @@ internal static class TestEndpoints
                 write(w);
             }
 
+            // A live source that failed (unplugged, agent gone) still has what was heard until then.
+            var result = job is { Kind: "analyzer", State: "failed" } ? server.Analyzers.Get(id).View() : job.Result;
             string type;
-            switch (job.Result, f)
+            switch (result, f)
             {
                 case (TestReport test, null or "junit"):
                     ReportWriter.WriteJUnit(output, test.Title, [test.Source]);
@@ -130,7 +132,7 @@ internal static class TestEndpoints
                     type = "application/pdf";
                     break;
                 default:
-                    throw job.State == "running" ? new ApiException(StatusCodes.Status409Conflict, $"{id} is still running.") : new ArgumentException(job.Result switch
+                    throw job.State == "running" ? new ApiException(StatusCodes.Status409Conflict, $"{id} is still running.") : new ArgumentException(result switch
                     {
                         TestReport => "format is junit (default), html or pdf.",
                         SoakView => "format is junit (default), csv, html or pdf.",
