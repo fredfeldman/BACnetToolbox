@@ -130,7 +130,9 @@ event enrollments, read schedules, calendars and trend logs (JSON or CSV), list 
 the site and compare it with an earlier inventory, export EDE point lists, run soak tests and read-only test sequences, decode frames, and follow events (Server-Sent Events), including event notifications sent to this
 computer. Clients can also start simulated devices, emulate a device from its profile and run whole emulated sites
 (routers, networks and devices), with faults: on 127.0.0.1 that needs only the read level, since nothing leaves this
-PC; on any other interface they answer that network, so it is device control. It is read only unless whoever
+PC; on any other interface they answer that network, so it is device control. The analyzers are there too: send a
+capture file, or listen to an Npcap interface, a serial port or a remote agent, and get findings, statistics and a
+report. They never transmit and need only the read level. The API is read only unless whoever
 starts it allows more:
 
 - **Write** (`--allow-writes`, or "Clients may" on the API tab): write properties, relinquish priorities, COV
@@ -199,7 +201,7 @@ app's confirm dialog and the audit file. Device-control tools need `confirm: tru
 
 The full guide (safety rules, values and errors, every endpoint, events, MCP, troubleshooting) is
 [docs/integration-api.md](docs/integration-api.md). [examples/python](examples/python) has a standard-library client
-and scripts (discover and read, write and relinquish, watch COV, follow and acknowledge alarms, save a trend log as CSV, add a holiday to a calendar, back up and restore a device, a nightly site check with inventory changes and test reports, start simulators and emulated sites, a CI check with JUnit output), and
+and scripts (discover and read, write and relinquish, watch COV, follow and acknowledge alarms, save a trend log as CSV, add a holiday to a calendar, back up and restore a device, a nightly site check with inventory changes and test reports, start simulators and emulated sites, analyze a capture or live traffic, a CI check with JUnit output), and
 [examples/ci](examples/ci) runs that check against `bactb serve` on loopback and a simulated device the API starts,
 with a GitHub Actions workflow to copy.
 

@@ -284,10 +284,14 @@ class Api:
                          timeout, on_message)
 
     def report(self, job_id: str, format: Optional[str] = None) -> bytes:
-        """A finished job's report. Tests: junit, html, pdf; soak also csv; inventory: csv, xlsx. Save it soon: the API
-        keeps its last 100 jobs."""
+        """A finished job's report. Tests: junit, html, pdf; soak also csv; inventory: csv, xlsx; an analyzer: html,
+        pdf. Save it soon: the API keeps its last 100 jobs, and 8 analyses."""
         with self._open("GET", f"jobs/{_seg(job_id)}/report", query={"format": format}) as response:
             return response.read()
+
+    def job(self, job_id: str) -> dict:
+        """A job as it is now: state (running, succeeded, failed, cancelled), message, result, error."""
+        return self.get(f"jobs/{_seg(job_id)}")
 
     def cancel(self, job_id: str) -> dict:
         return self.request("DELETE", f"jobs/{_seg(job_id)}")
@@ -342,15 +346,54 @@ class Api:
     def stop_site(self, site_id: str, confirm: bool = False) -> dict:
         return self.request("DELETE", f"sites/{_seg(site_id)}", query={"confirm": "true" if confirm else None}, timeout=max(self.timeout, 300))
 
+    # -- analyzers (they only listen) ------------------------------------------------------------------
+
+    def capture_sources(self) -> dict:
+        """What the API's computer can listen to: npcap (or npcapProblem), interfaces and serialPorts. Opens nothing."""
+        return self.get("analyzers/sources")
+
+    def analyze(self, kind: str, capture: bytes, name: Optional[str] = None, baud: Optional[int] = None, timeout: float = 600,
+                on_message: Optional[Callable[[dict], None]] = None) -> dict:
+        """Analyze a capture's contents: kind "ip" or "mstp"; pcapng, pcap or (mstp) .bactbraw, at most 64 MiB.
+        Returns the analysis: id (for report() and analyzer_transactions()), notes, and ip or mstp with the findings."""
+        return self._job("POST", "analyzers", {"kind": kind, "file": base64.b64encode(capture).decode("ascii"), "name": name, "baud": baud},
+                         timeout, on_message)["result"]
+
+    def start_analyzer(self, kind: str, source: str, duration: str = "10m", **options: Any) -> dict:
+        """Listen to a live source and return its job at once; the job's id is the analyzer's. source: a capture interface
+        (ip), or a serial port, "agent://HOST" or "sim" (mstp). options: name, baud, filter, agentToken, fingerprint.
+        New findings are 'finding' events. analyzer() works while it listens; cancel() ends it and keeps the results."""
+        return self.request("POST", "analyzers", {"kind": kind, "source": source, "duration": duration, **options}, timeout=max(self.timeout, 60))
+
+    def analyzers(self) -> list:
+        """The last 8 analyses, without their results."""
+        return self.get("analyzers")
+
+    def analyzer(self, analyzer_id: str) -> dict:
+        return self.get(f"analyzers/{_seg(analyzer_id)}")
+
+    def analyzer_transactions(self, analyzer_id: str, problems: bool = False, server: Optional[str] = None,
+                              offset: int = 0, limit: int = 1000) -> dict:
+        """{total, offset, items: [{timeUtc, client, server, service, outcome, latencyMs, retries}]}; problems: only those
+        that failed, went unanswered or were retried."""
+        return self.get(f"analyzers/{_seg(analyzer_id)}/transactions", problems=problems, server=server, offset=offset, limit=limit)
+
+    def remove_analyzer(self, analyzer_id: str) -> dict:
+        """Stop it if it runs, and forget its results."""
+        return self.request("DELETE", f"analyzers/{_seg(analyzer_id)}")
+
     # -- events ----------------------------------------------------------------------------------------
 
-    def events(self, seconds: Optional[float] = None) -> Iterator[dict]:
-        """Server-Sent Events as dicts {id, type, timeUtc, data}: device, router, cov, event, audit, connection, job, log.
+    def events(self, seconds: Optional[float] = None, on_open: Optional[Callable[[], None]] = None) -> Iterator[dict]:
+        """Server-Sent Events as dicts {id, type, timeUtc, data}: device, router, cov, event, audit, finding, connection, job, log.
 
         Stops after `seconds` (checked when an event or the 15 s keep-alive arrives), or runs until you break.
+        on_open is called once the stream is open, when nothing sent after it can be missed.
         """
         until = None if seconds is None else time.monotonic() + seconds
         with self._open("GET", "events", timeout=30) as stream:
+            if on_open:
+                on_open()
             data = []
             for raw in stream:
                 line = raw.decode("utf-8").rstrip("\r\n")

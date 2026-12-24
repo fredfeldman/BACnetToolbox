@@ -1,8 +1,8 @@
 # Integration API guide
 
 The integration API lets scripts, CI, other software and AI assistants drive a BACnet Tool Box connection:
-connect, discover, read, write, subscribe to COV, decode frames and follow events, and run simulated devices and
-emulated sites to test against. It is HTTP + JSON under
+connect, discover, read, write, subscribe to COV, decode frames and follow events, analyze captures and live
+traffic, and run simulated devices and emulated sites to test against. It is HTTP + JSON under
 `/api/v1`, described by an OpenAPI 3.1 document at `/api/v1/openapi.json`, with the same operations offered to
 assistants as MCP tools.
 
@@ -46,7 +46,7 @@ The API follows the same rules as the window and the CLI.
 
   | Level | Allows | Start with |
   |-------|--------|------------|
-  | read (default) | status, networks, connect over B/IP, discover, read, ReadRange, Who-Has, listening for Who-Am-I, inventory, EDE export, soak tests, test sequences that only read, decode, events | — |
+  | read (default) | status, networks, connect over B/IP, discover, read, ReadRange, Who-Has, listening for Who-Am-I, inventory, EDE export, soak tests, test sequences that only read, analyzing captures and listening to live sources, decode, events | — |
   | write | also WriteProperty, relinquish, COV subscriptions (also in soak tests and sequences), the compliance check, CreateObject, and setting the clock of or sending a text message to one device | `--allow-writes`, or "Read and write" on the API tab |
   | device control | also DeviceCommunicationControl, ReinitializeDevice, backup, restore, writing a file, tests that write or use DCC, DeleteObject, You-Are, and every broadcast (the time or a text message to every device); each request must carry `"confirm": true` (`?confirm=true` on a DELETE) | `--allow-device-control` |
 
@@ -155,7 +155,7 @@ All paths are under `/api/v1`. The OpenAPI document has the full schemas.
 | `POST /devices/{i}/compliance` | Compliance check, as a job: `{ "maxObjects", "wait", "pics", "ede" }` (the last two are the text of those files); with `"writeTests"` (and `"testObject"`) or `"dccTest"` (and `"password"`) it needs `"confirm": true` | write; device control with `writeTests` or `dccTest` |
 | `POST /devices/{i}/test-sequence` | Test sequence, as a job: `{ "sequence" or "yaml", "variables" }`, with `"confirm": true` when it has write steps | read; write with `waitCov` steps; device control with `write` steps |
 | `POST /devices/{i}/soak` | Soak test, as a job: `{ "duration": "10m", "interval": "1s", "points": ["av:1"], "cov": ["av:1"], "minSuccess": 0.99 }` | read; write with `cov` |
-| `GET /jobs/{id}/report[?format=]` | A finished job's report. Tests: `junit` (default), `html`, `pdf`; soak also `csv`; inventory: `csv` (default), `xlsx` | read |
+| `GET /jobs/{id}/report[?format=]` | A finished job's report. Tests: `junit` (default), `html`, `pdf`; soak also `csv`; inventory: `csv` (default), `xlsx`; analyzer: `html` (default), `pdf` | read |
 | `GET /simulators`, `GET /simulators/{id}` | Simulated devices the API runs; one with its last 50 log lines | read |
 | `POST /simulators` | Start one: `{ "interface": "127.0.0.1", "port", "instance", "name", "objects": "ai:2,av:1" or "profile" or "emulation", "replay", "faults", "ipFaults", "confirm" }`; 201 | read on 127.0.0.1; device control elsewhere |
 | `GET /simulators/{id}/profile` | The profile it runs, with its faults now; never a password or a script | read |
@@ -166,6 +166,11 @@ All paths are under `/api/v1`. The OpenAPI document has the full schemas.
 | `POST /sites` | Start one: `{ "interface", "site": {site.json}, "profiles": { "name": {profile} }, "confirm" }`; 201 | read on 127.0.0.1; device control elsewhere |
 | `PUT /sites/{id}/devices/{i}/objects/{obj}/properties/{prop}` | Set a value inside one of its devices | as it was started |
 | `DELETE /sites/{id}` | Stop it | as it was started |
+| `GET /analyzers/sources` | This PC's capture interfaces and serial ports, to name a source; opens none | read |
+| `POST /analyzers` | Analyze a capture, as a job: `{ "kind": "ip" or "mstp", "file" (base64), "name", "baud" }`; or listen: `{ "kind", "source", "duration": "10m", "name", "baud", "filter" }` | read |
+| `GET /analyzers`, `GET /analyzers/{id}` | The last 8 analyses; one with its findings and statistics, so far for a live one | read |
+| `GET /analyzers/{id}/transactions` | Its requests with outcome, latency and retries: `?problems=true`, `&server=`, `&offset=`, `&limit=` (default 1000) | read |
+| `DELETE /analyzers/{id}` | Stop it if it runs, and forget its results | read |
 | `POST /decode` | Decode a frame: `{ "hex": "810a…" }` | read |
 | `GET /jobs`, `GET /jobs/{id}`, `DELETE /jobs/{id}` | Jobs | read |
 | `GET /events` | Server-Sent Events | read |
@@ -385,6 +390,59 @@ Invoke-RestMethod "$b/simulators/$($sim.id)" -Method Delete -Headers $h
 - **Limits.** 16 simulators at once. All of them stop when the API stops; in the app, the API tab lists them with a
   **Stop** button.
 
+### Analyzing captures and live traffic
+
+What `bactb ip` and `bactb mstp` do with `analyze` and `capture`: is this network or trunk healthy, and if not, who is
+the cause? Analyzers only listen. They need the read level and no BACnet connection.
+
+```powershell
+$json = @{ Method = "Post"; Headers = $h; ContentType = "application/json" }
+$file = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\site.pcapng"))
+$a = Invoke-RestMethod "$b/analyzers" @json -Body (@{ kind = "ip"; name = "site.pcapng"; file = $file } | ConvertTo-Json)
+(Invoke-RestMethod "$b/analyzers/$($a.id)" -Headers $h).ip.findings     # when the job has succeeded
+
+Invoke-RestMethod "$b/analyzers/sources" -Headers $h
+$live = Invoke-RestMethod "$b/analyzers" @json -Body '{"kind":"mstp","source":"COM5","duration":"1h"}'
+Invoke-RestMethod "$b/analyzers/$($live.id)" -Headers $h                # at any time
+Invoke-RestMethod "$b/jobs/$($live.id)" -Method Delete -Headers $h      # stop now, keep the results
+Invoke-WebRequest "$b/jobs/$($live.id)/report?format=pdf" -Headers $h -OutFile trunk.pdf
+```
+
+- **The job's id is the analyzer's**, so `/jobs/analyzer-1` and `/analyzers/analyzer-1` are the same analysis.
+- **Findings** have a `severity` (`problem`, `warning` or `info`), a `kind` to test for in a script, `who` it is
+  about (an address, a device instance, an MS/TP MAC), a `text` that explains it, and a `count`.
+
+  | Traffic | Kinds |
+  |---------|-------|
+  | `ip` | `duplicate-instance`, `address-conflict`, `duplicate-ip`, `device-moved`, `broadcast-storm`, `who-is-rate`, `duplicate-broadcast`, `routing-loop`, `hop-count`, `router-conflict`, `network-number`, `reject-message`, `router-busy`, `bvlc-nak`, `timeouts`, `segment-nak`, `malformed` |
+  | `mstp` | `duplicate-mac`, `lost-token`, `missed-tokens`, `node-errors`, `broken-frames`, `noise`, `poll-replies`, `late-reply`, `unanswered`, `max-master`, `busy-bus`, `coarse-timing` |
+
+- **Read `notes` too.** They say what was assumed or left out: a baud rate that was not given, a file that ends in the
+  middle of a packet, packets that were dropped, or no BACnet traffic at all. No findings in an empty capture is not a
+  clean bill of health.
+- **Captures** are pcapng, pcap or, for MS/TP, the raw serial log (`.bactbraw`) that `bactb mstp capture` can save. The file is in
+  the request; the API never reads files. At most 64 MiB, one at a time. Give `baud` for an MS/TP pcapng, or 38400 is
+  assumed for its timing.
+- **Live BACnet/IP** needs [Npcap](https://npcap.com) (libpcap on Linux). `source` is an interface's name, its IPv4
+  address or part of its description; when two match, it is refused rather than picked. A switch only passes this PC's
+  own traffic and broadcasts: to see other devices talk to each other, use a span port, hub or TAP. `filter` replaces the
+  default `udp portrange 47808-47823`, so give it for other ports.
+- **Live MS/TP** is a serial port (opened listen-only), `agent://HOST` for a [remote agent](../deploy/agent/README.md), or
+  `sim` for a simulated trunk to try it on. Without `baud`, a serial port's rate is found by listening first. Be sure the
+  port is the trunk's: opening a port can disturb other equipment on it.
+- **Agents** must be known on the API's PC (connect once with `bactb mstp capture` or the app and check the fingerprint)
+  and take the token in `BACTB_AGENT_TOKEN` where the API runs. Or send `fingerprint` (`bactb-agent fingerprint` prints it)
+  with `agentToken`. Any other agent is refused before a token is sent, and the API never adds one to the known list.
+- **How long.** 10 minutes unless `duration` says otherwise, at most 24 hours. At most 4 live analyzers, each on its own
+  source.
+- **How it ends.** After its time, or with `DELETE /jobs/{id}`, the job succeeds with its results. If the source fails
+  (an adapter is unplugged, an agent goes away) the job fails, and what was heard until then is still there with its
+  report. `DELETE /analyzers/{id}` stops it and forgets the results.
+- **While it listens**, each new finding is one `finding` event, sent once however often it recurs; the `count` in the
+  results keeps growing.
+- **What is kept.** The last 8 analyses, in memory until the API stops, each with its first 200000 requests. The packets
+  are not kept: to save a capture as well, use `bactb ip capture` or `bactb mstp capture`.
+
 ## Events
 
 `GET /events` is a Server-Sent Events stream. Each event looks like this:
@@ -398,7 +456,8 @@ data: {"id":42,"type":"cov","timeUtc":"…","data":{"device":1234,"object":"anal
 - **Event types:** `device` and `router` (heard), `cov` (notifications for subscriptions), `event` (event notifications sent to this computer: `device`, `object`,
 `eventType`, `fromState`, `toState`, `notifyType`, `priority`, `ackRequired`, `timeStamp`, `message`, `confirmed`),
 `audit` (audit
-  notifications heard while `POST /audit-notifications/listen` runs), `connection` (connected, disconnected or lost), `job`
+  notifications heard while `POST /audit-notifications/listen` runs), `finding` (something new found by an analyzer:
+  `analyzer`, `kind`, `source` and the `finding`), `connection` (connected, disconnected or lost), `job`
   (progress and results) and `log` (the session's log lines).
 - **Keep-alive:** a comment line every 15 s keeps proxies from closing the stream.
 - **Slow clients:** a client that falls more than 1000 events behind loses the oldest ones.
@@ -415,11 +474,15 @@ Assistants get the same operations as tools, with JSON schemas and hints:
 | By what it does | `run_test_sequence`: read, write or device control, depending on its steps |
 | Device control | `device_communication_control`, `reinitialize_device`, `delete_object`, `you_are`, `time_sync_all`, `send_text_message_all`, `backup_device`, `write_file`, `restore_device` |
 | Simulators (read level on 127.0.0.1, device control elsewhere) | `list_simulators`, `get_simulator`, `start_simulator`, `set_simulator_faults`, `set_simulator_value`, `stop_simulator`, `list_sites`, `get_site`, `start_site`, `set_site_value`, `stop_site` |
+| Analyzers (read level; they only listen) | `analyze_capture`, `list_capture_sources`, `start_analyzer`, `list_analyzers`, `get_analyzer`, `get_analyzer_transactions`, `remove_analyzer` |
 
 - **Same rules as any client.** Each tool runs the matching endpoint, so levels, `confirm`, the app's dialog and the
   audit file apply exactly as above. An assistant only sees the tools the level allows.
 - **How it appears.** Its name appears in the client list and the audit file as "name (MCP)".
-- **Asking first.** The server tells the assistant to ask you before anything that changes a device.
+- **Asking first.** The server tells the assistant to ask you before anything that changes a device, and which source
+  to listen to before it starts a live analyzer.
+- **Large captures.** An assistant has to send a file as base64 text, which suits small ones. For a large one, send it with
+  `analyze.py` and let the assistant read the results: `list_analyzers` shows it.
 
 On its own, with a connection to the loopback simulator, in Claude Desktop's `claude_desktop_config.json` or a
 similar `mcpServers` block:
@@ -452,6 +515,7 @@ these scripts:
 | `backup_and_restore.py` | Saves a device's backup to a file, or restores one after showing it and asking | device control |
 | `site_check.py` | Compares the site with its saved inventory, and runs compliance, sequence and soak tests with reports; made for a nightly run | read (write for compliance, device control for sequences that write) |
 | `simulators.py` | Starts, lists, changes and stops simulated devices and emulated sites (`site` reads site.json and its profiles here and sends them) | read on 127.0.0.1 |
+| `analyze.py` | Analyzes a capture, or listens to an interface, serial port or agent and prints findings as they come; saves the report, and `--fail-on` sets the exit code | read |
 | `ci_check.py` | Device checks for CI, with JUnit XML | read (write for the command check) |
 
 They read `BACTB_API_URL` (default `http://127.0.0.1:47880/api/v1/`) and `BACTB_API_TOKEN`.
@@ -477,6 +541,11 @@ arrive. It stops with the API, so a failed step leaves nothing running.
   already).
 - **Discover misses a site's devices**: they are behind a router. Send the Who-Is to the router's address with
   `"network": 65535`.
+- **A live analyzer hears nothing**: read its `notes`. On BACnet/IP it is usually the wrong interface, a port outside the
+  default `filter`, or a switch that does not pass other devices' traffic. On MS/TP check the wiring and the baud rate.
+- **`GET /analyzers/sources` has no interfaces**: `npcapProblem` says why, most often that Npcap is not installed or lets
+  only administrators capture.
+- **A serial port is refused with 409**: another program has it open, perhaps the app's own MS/TP connection.
 - **HTTP to `/api/v1/mcp` hangs or the connection drops**: some security software (seen with Norton) rewrites plain
   HTTP whose path ends in `/mcp`. Every other path is fine. Use `bactb mcp --url`, which uses the ordinary
   endpoints, or add an exclusion for the API's port.
